@@ -11,6 +11,31 @@
             </div>
             <button class="button-primary category-add-button" wire:click="createCategory" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14"/></svg>Tambah Kategori</button>
         </div>
+        <section class="mb-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4" aria-labelledby="category-price-units-title">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 id="category-price-units-title" class="text-sm font-semibold text-neutral-900">Daftar satuan harga</h3>
+                    <p class="mt-1 text-xs text-neutral-500">Satuan ini muncul sebagai pilihan harga di pengaturan diameter kategori.</p>
+                </div>
+                <button class="button-primary button-small" wire:click="savePriceUnits" type="button">Simpan satuan</button>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+                @foreach($priceUnits as $priceUnitIndex => $priceUnit)
+                    <label class="w-36 text-xs font-medium text-neutral-600" wire:key="price-unit-{{ $priceUnitIndex }}">
+                        Satuan {{ $priceUnitIndex + 1 }}
+                        <span class="flex items-center gap-1">
+                            <input class="catalog-input" wire:model="priceUnits.{{ $priceUnitIndex }}" type="text" maxlength="24" placeholder="Contoh: batang">
+                            @if($priceUnit !== 'kg')
+                                <button class="button-danger button-small" wire:click="removePriceUnit({{ $priceUnitIndex }})" type="button" aria-label="Hapus satuan {{ $priceUnit }}">&times;</button>
+                            @endif
+                        </span>
+                        @error('priceUnits.'.$priceUnitIndex)<small class="catalog-error">{{ $message }}</small>@enderror
+                    </label>
+                @endforeach
+                <button class="button-secondary button-small" wire:click="addPriceUnit" type="button">+ Tambah satuan</button>
+            </div>
+            @error('priceUnits')<p class="catalog-error mt-2">{{ $message }}</p>@enderror
+        </section>
         <label class="category-search">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
             <input class="catalog-input" wire:model.live.debounce.300ms="search" type="search" placeholder="Cari kategori..." aria-label="Cari kategori">
@@ -25,14 +50,14 @@
                         <td>
                             <div class="category-row-info">
                                 <span class="category-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m4 8 8-4 8 4-8 4-8-4Z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4M4 8v8m16-8v8m-8-4v8"/></svg></span>
-                                <div><strong>{{ $category->name }}</strong><small>{{ $category->products_count }} produk <span aria-hidden="true">·</span> {{ $category->specifications->count() }} atribut</small></div>
+                                <div><strong>{{ $category->name }}</strong>@if(filled($category->description))<small class="category-row-description">{{ $category->description }}</small>@endif<small>{{ $category->products_count }} produk <span aria-hidden="true">·</span> {{ $category->specifications->count() }} atribut</small></div>
                             </div>
                         </td>
                         <td>
                             <div class="category-row-actions">
                                 <button class="button-secondary category-action-button" wire:click="openSpecifications({{ $category->id }})" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7h10M18 7h2M4 17h2m4 0h10M14 4v6M8 14v6"/></svg>Atur</button>
                                 <button class="button-secondary category-action-button" wire:click="editCategory({{ $category->id }})" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m14 5 5 5M4 20l4.5-.9L20 7.6 16.4 4 4.9 15.5 4 20Z"/></svg>Ubah</button>
-                                <button class="button-danger category-action-button" wire:click="deleteCategory({{ $category->id }})" wire:confirm="Hapus kategori {{ $category->name }}?" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>Hapus</button>
+                                <button class="button-danger category-action-button" wire:click="prepareCategoryDeletion({{ $category->id }})" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>Hapus</button>
                             </div>
                         </td>
                     </tr>
@@ -44,6 +69,22 @@
             </div>
         <div class="category-pagination">{{ $categories->links() }}</div>
     </section>
+    @if ($deletingCategoryId !== null)
+        <div class="catalog-modal-backdrop" wire:click.self="cancelCategoryDeletion">
+            <section class="catalog-modal category-form-modal" role="dialog" aria-modal="true" aria-labelledby="category-delete-title">
+                <div class="catalog-panel-heading">
+                    <div>
+                        <h2 id="category-delete-title">Hapus kategori?</h2>
+                        <p>Kategori <strong>{{ $deletingCategoryName }}</strong> akan dihapus beserta atributnya.</p>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button class="button-secondary" wire:click="cancelCategoryDeletion" type="button">Batal</button>
+                    <button class="button-danger" wire:click="deleteCategory" type="button">Ya, hapus</button>
+                </div>
+            </section>
+        </div>
+    @endif
     @if($showCategoryForm)
         <div class="catalog-modal-backdrop" wire:click.self="cancelCategoryEdit">
             <section class="catalog-modal category-form-modal" role="dialog" aria-modal="true" aria-labelledby="category-form-title">
@@ -76,19 +117,25 @@
                                         @endforeach
                                     </div>
                                 </div>
-                                <button class="button-secondary button-small" wire:click="editDimensionSet({{ $setIndex }})" type="button">Edit</button>
+                                <div class="flex shrink-0 gap-2">
+                                    <button class="button-secondary button-small" wire:click="editDimensionSet({{ $setIndex }})" type="button">Edit</button>
+                                    <button class="button-danger button-small" wire:click="deleteStoredDimensionSet({{ $setIndex }}, 'size')" type="button">Hapus</button>
+                                </div>
                             </div>
                         @empty
                             <div class="py-4 text-sm text-neutral-500">Belum ada ukuran.</div>
                         @endforelse
                         </section>
                         <section class="py-3">
-                            <strong class="text-sm">Diameter besi · harga per kg</strong>
+                            <strong class="text-sm">Diameter besi · harga per satuan</strong>
                             <div class="divide-y divide-neutral-100">
                                 @forelse($savedDiameterOptions as $diameterOption)
                                     <div class="flex items-center justify-between gap-3 py-3" wire:key="saved-diameter-option-{{ $diameterOption['index'] }}">
-                                        <span class="rounded-md bg-neutral-100 px-2 py-1 text-xs text-neutral-600">{{ $diameterOption['diameter'] }} · @rupiah($diameterOption['price'])/kg</span>
-                                        <button class="button-secondary button-small" wire:click="editDiameterOption({{ $diameterOption['index'] }})" type="button">Edit</button>
+                                        <span class="rounded-md bg-neutral-100 px-2 py-1 text-xs text-neutral-600">{{ $diameterOption['diameter'] }} · @rupiah($diameterOption['price'])/{{ $diameterOption['price_unit'] }}</span>
+                                        <div class="flex shrink-0 gap-2">
+                                            <button class="button-secondary button-small" wire:click="editDiameterOption({{ $diameterOption['index'] }})" type="button">Edit</button>
+                                            <button class="button-danger button-small" wire:click="deleteStoredDimensionSet({{ $diameterOption['index'] }}, 'diameter')" type="button">Hapus</button>
+                                        </div>
                                     </div>
                                 @empty
                                     <span class="text-sm text-neutral-500">Belum ada diameter.</span>
@@ -98,7 +145,7 @@
                     </div>
                     <div class="space-y-4">
                         <div wire:key="dimension-form-{{ $dimensionFormKey }}" class="catalog-form rounded-lg border border-neutral-200 bg-neutral-50 p-4">
-                            <h3 class="mb-1 text-sm font-semibold">{{ $editingDimensionType === 'diameter' ? 'Daftar diameter besi dan harga/kg' : 'Bentuk dan ukuran barang' }}</h3>
+                            <h3 class="mb-1 text-sm font-semibold">{{ $editingDimensionType === 'diameter' ? 'Daftar diameter besi dan harga per satuan' : 'Bentuk dan ukuran barang' }}</h3>
                             <p class="mb-3 text-xs text-neutral-500">Isi atributnya lalu simpan. Pilih data di panel kiri untuk mengeditnya.</p>
                             <div class="dimension-set-list">
                                 @if($editingDimensionType !== 'diameter')
@@ -112,14 +159,25 @@
                                         </div>
                                     </div>
                                 @endforeach
+                                <button class="dimension-option-add" wire:click="addDimensionRow" type="button">+ Tambah ukuran</button>
                                 @endif
                                 @if($editingDimensionType !== 'size')
                                 <div class="dimension-set-card" wire:key="diameter-list-{{ $dimensionFormKey }}">
-                                    <div class="dimension-set-card-heading"><strong>Daftar diameter besi dan harga/kg</strong></div>
-                                    @foreach(range(0, max(array_map('count', [$dimensionOptions['diameter'], $dimensionOptions['price']])) - 1) as $diameterIndex)
+                                    <div class="dimension-set-card-heading"><strong>Daftar diameter besi dan harga per satuan</strong></div>
+                                    @foreach(range(0, max(array_map('count', [$dimensionOptions['diameter'], $dimensionOptions['price'], $dimensionOptions['price_unit']])) - 1) as $diameterIndex)
                                         <div class="dimension-set-fields items-end" wire:key="diameter-row-{{ $dimensionFormKey }}-{{ $diameterIndex }}">
                                             <label class="dimension-set-input">Diameter besi<input class="dimension-option-input" wire:model.live="dimensionOptions.diameter.{{ $diameterIndex }}" type="text" maxlength="120" placeholder="Contoh: Ø8 mm">@error('dimensionOptions.diameter.'.$diameterIndex)<small>{{ $message }}</small>@enderror</label>
-                                            <label class="dimension-set-input">Harga per kg<input class="dimension-option-input" wire:model.live="dimensionOptions.price.{{ $diameterIndex }}" type="number" min="0" step="0.01" placeholder="Contoh: 25000">@error('dimensionOptions.price.'.$diameterIndex)<small>{{ $message }}</small>@enderror</label>
+                                            <label class="dimension-set-input">Harga per satuan
+                                                <select class="dimension-option-input" wire:model.live="dimensionOptions.price_unit.{{ $diameterIndex }}">
+                                                    @if(!in_array($dimensionOptions['price_unit'][$diameterIndex] ?? '', $priceUnits, true))
+                                                        <option value="{{ $dimensionOptions['price_unit'][$diameterIndex] }}">{{ ucfirst($dimensionOptions['price_unit'][$diameterIndex]) }} (sudah digunakan)</option>
+                                                    @endif
+                                                    @foreach($priceUnits as $unitValue)
+                                                        <option value="{{ $unitValue }}">{{ ucfirst($unitValue) }}</option>
+                                                    @endforeach
+                                                </select>
+                                                <input class="dimension-option-input mt-2" wire:model.live="dimensionOptions.price.{{ $diameterIndex }}" type="number" min="0" step="0.01" placeholder="Contoh: 25000">@error('dimensionOptions.price.'.$diameterIndex)<small>{{ $message }}</small>@enderror
+                                            </label>
                                             @if($diameterIndex > 0 || filled($dimensionOptions['diameter'][$diameterIndex] ?? null))<button class="dimension-option-remove" wire:click="removeDiameterOption({{ $diameterIndex }})" type="button" aria-label="Hapus diameter">&times;</button>@endif
                                         </div>
                                     @endforeach
@@ -133,10 +191,9 @@
                                 @if($editingDimensionSetIndex !== null)
                                     <button class="button-secondary" wire:click="cancelDimensionSetEdit" type="button">Batal edit</button>
                                 @endif
-                                @if($editingDimensionType !== 'diameter')<button class="dimension-option-add" wire:click="addDimensionRow" type="button">+ Tambah ukuran</button>@endif
                             </div>
                             @error('dimensionOptions')<small>{{ $message }}</small>@enderror
-                            @foreach(['shape', 'length', 'width', 'diameter', 'price'] as $field)
+                            @foreach(['shape', 'length', 'width', 'diameter', 'price', 'price_unit'] as $field)
                                 @error('dimensionOptions.'.$field)<small>{{ $message }}</small>@enderror
                             @endforeach
                             @error('specificationCategoryId')<small class="catalog-error">{{ $message }}</small>@enderror

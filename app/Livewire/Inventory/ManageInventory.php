@@ -20,8 +20,6 @@ class ManageInventory extends Component
 
     public ?int $productId = null;
 
-    public string $movementType = 'in';
-
     public string $quantity = '';
 
     public string $inventoryType = 'finished';
@@ -37,18 +35,14 @@ class ManageInventory extends Component
     {
         $validated = $this->validate([
             'productId' => ['required', 'integer', 'exists:products,id'],
-            'movementType' => ['required', Rule::in(['in', 'out', 'adjustment'])],
             'quantity' => [
-                'required', 'numeric', 'decimal:0,3', 'not_in:0', 'max:999999999',
-                'min:-999999999',
-                Rule::when($this->movementType !== 'adjustment', ['gt:0']),
+                'required', 'numeric', 'decimal:0,3', 'gt:0', 'max:999999999',
             ],
             'inventoryType' => ['required', Rule::in(['finished'])],
-            'notes' => ['required', 'string', 'max:1000'],
+            'notes' => ['nullable', 'string', 'max:1000'],
         ], [
             'productId.required' => 'Pilih barang terlebih dahulu.',
             'quantity.not_in' => 'Jumlah tidak boleh nol.',
-            'notes.required' => 'Alasan atau keterangan perubahan stok wajib diisi.',
         ]);
 
         DB::transaction(function () use ($validated): void {
@@ -58,11 +52,7 @@ class ManageInventory extends Component
                 ['quantity' => 0],
             );
             $stock = InventoryLevel::query()->whereKey($stock->id)->lockForUpdate()->firstOrFail();
-            $delta = match ($validated['movementType']) {
-                'in' => (float) $validated['quantity'],
-                'out' => -1 * (float) $validated['quantity'],
-                default => (float) $validated['quantity'],
-            };
+            $delta = (float) $validated['quantity'];
             $newBalance = (float) $stock->quantity + $delta;
 
             if ($newBalance < 0) {
@@ -73,7 +63,7 @@ class ManageInventory extends Component
             StockMovement::create([
                 'product_id' => $product->id,
                 'user_id' => auth()->id(),
-                'movement_type' => $validated['movementType'],
+                'movement_type' => 'in',
                 'quantity' => $delta,
                 'balance_after' => $newBalance,
                 'inventory_type' => $validated['inventoryType'],
@@ -82,10 +72,9 @@ class ManageInventory extends Component
         });
 
         $this->reset(['productId', 'quantity', 'notes']);
-        $this->movementType = 'in';
         $this->inventoryType = 'finished';
         $this->resetValidation();
-        session()->flash('status', 'Perubahan stok berhasil dicatat.');
+        session()->flash('status', 'Barang masuk berhasil dicatat dan stok Data Barang diperbarui.');
     }
 
     public function render(): View

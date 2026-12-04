@@ -25,7 +25,7 @@
                     <p>Kelola transaksi, pesanan, dan persediaan dalam satu ruang kerja yang praktis.</p>
                 </div>
 
-                <div class="login-material-card" aria-label="Material besi dan baja: besi lonjoran, begel, cakar ayam, slop, kawat, dan wermes">
+                <div class="login-material-card" aria-label="Material besi dan baja: besi lonjoran, begel, cakar ayam, sloof, kawat bendrat, dan wiremesh">
                     <h3 class="login-material-title"><span></span> MATERIAL BESI &amp; BAJA</h3>
                     <div class="login-material-products" aria-hidden="true">
                         <div class="login-material-product">
@@ -63,7 +63,7 @@
                                 <path class="material-accent" d="m20 44 34 14 45-17" />
                                 <path class="material-end" d="m65 15 22 9v13" />
                             </svg>
-                            <span>Slop</span>
+                            <span>Sloof</span>
                         </div>
                         <div class="login-material-product">
                             <svg class="material-illustration material-wire" viewBox="0 0 120 76" fill="none">
@@ -73,7 +73,7 @@
                                 <path class="material-accent" d="M32 35c0 8 12 14 27 14s27-6 27-14" />
                                 <path class="material-end" d="m86 44 12 6-8 7-12-6" />
                             </svg>
-                            <span>Kawat</span>
+                            <span>Kawat Bendrat</span>
                         </div>
                         <div class="login-material-product">
                             <svg class="material-illustration material-wermes" viewBox="0 0 120 76" fill="none">
@@ -83,7 +83,7 @@
                                 <path class="material-accent" d="m22 36 29 15 48-13m-48-4 48-12" />
                                 <path class="material-end" d="m69 10 30 12v29" />
                             </svg>
-                            <span>Wermes</span>
+                            <span>Wiremesh</span>
                         </div>
                     </div>
                 </div>

@@ -1,7 +1,8 @@
 <div class="pos-page">
     <div id="purchase-success-toast" class="purchase-success-toast" role="status" aria-live="polite" aria-atomic="true" aria-hidden="true">
         <span class="purchase-success-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.5 4.5L19 7"/></svg></span>
-        <div class="purchase-success-copy"><strong>Pembelian berhasil!</strong><p id="purchase-success-message">Barang berhasil ditambahkan ke transaksi.</p></div>
+        <span class="purchase-success-flame" aria-hidden="true">🔥</span>
+        <div class="purchase-success-copy"><strong id="purchase-success-title">Pembelian berhasil!</strong><p id="purchase-success-message">Barang berhasil ditambahkan ke transaksi.</p></div>
         <button class="purchase-success-close" type="button" aria-label="Tutup pemberitahuan" data-dismiss-purchase-toast>&times;</button>
     </div>
     @if (session('status'))
@@ -68,8 +69,7 @@
                             @if($stock <= 0)<span class="pos-stock-badge stock-empty">Stok habis</span>@endif
                         </span>
                         <span class="pos-product-card-body">
-                            <span class="pos-product-copy"><strong>{{ $product->name }}</strong><small>{{ $product->pricing_method === 'weight' ? 'per kg' : ($product->pricing_method === 'bar' ? 'per batang' : 'per '.$product->unit->abbreviation) }}</small><b>{{ $product->category->dimension_sets ? 'Harga sesuai ukuran' : 'Pilih ukuran' }}</b></span>
-                            <span class="pos-product-action" aria-hidden="true">+</span>
+                            <span class="pos-product-copy"><strong>{{ $product->name }}</strong><small>{{ $product->pricing_method === 'weight' ? 'per kg' : ($product->pricing_method === 'bar' ? 'per batang' : 'per '.$product->unit->abbreviation) }}</small></span>
                         </span>
                     </button>
                 @empty
@@ -84,7 +84,7 @@
             $selectedStock = (float) ($selectedProduct->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0);
             $specificationsComplete = true;
             $selectedSpecificationValues = [];
-            foreach ($selectedProduct->category->specifications as $specification) {
+            foreach ($selectedSpecifications as $specification) {
                 $isOptionalDimension = in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true);
                 $selection = $specificationInputs[$specification->key] ?? '';
                 $isCustomSelection = $selection === '__custom__';
@@ -100,8 +100,6 @@
             }
             $selectedSpecificationValues = collect($selectedSpecificationValues)->sortKeys()->all();
             $hasCustomSpecification = collect($selectedProduct->category->specifications)->contains(fn ($specification) => ($specificationInputs[$specification->key] ?? '') === '__custom__');
-            $hasCustomNonDimensionSpecification = collect($selectedProduct->category->specifications)
-                ->contains(fn ($specification) => ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true) && ($specificationInputs[$specification->key] ?? '') === '__custom__');
             $matchedVariant = $hasCustomSpecification ? null : $selectedProduct->variants->first(function ($variant) use ($selectedSpecificationValues) {
                 $variantSpecifications = collect($variant->specifications)->sortKeys()->all();
 
@@ -118,12 +116,21 @@
             $selectedDimensionSet = collect($dimensionSets)->first(fn ($set) => $selectedDiameter !== ''
                 && mb_strtolower(trim((string) ($set['diameter'] ?? ''))) === mb_strtolower($selectedDiameter));
             $dimensionPriceAvailable = is_numeric($selectedDimensionSet['price'] ?? null) && (float) $selectedDimensionSet['price'] > 0;
+            $selectedPriceUnit = $selectedDimensionSet['price_unit'] ?? ($selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation));
+            $selectedPricingBasis = $usesDimensionPrices && $selectedDimensionSet !== null
+                ? ($selectedPriceUnit === 'kg' ? 'weight' : 'unit')
+                : ($selectedProduct->pricing_method === 'weight' ? 'weight' : 'unit');
+            $selectedStockBasis = $selectedProduct->pricing_method === 'weight' ? 'weight' : 'unit';
+            $requiresQuantity = $selectedStockBasis === 'unit' || $selectedPricingBasis === 'unit';
+            $requiresWeight = $selectedStockBasis === 'weight' || $selectedPricingBasis === 'weight';
             if ($usesDimensionPrices) {
                 $selectedUnitPrice = $dimensionPriceAvailable ? (float) $selectedDimensionSet['price'] : 0;
             }
-            $amountForTotal = $selectedProduct->pricing_method === 'weight' ? (float) ($actualWeight ?: 0) : (float) ($quantity ?: 0);
+            $amountForTotal = $selectedPricingBasis === 'weight' ? (float) ($actualWeight ?: 0) : (float) ($quantity ?: 0);
+            $stockAmount = $selectedStockBasis === 'weight' ? (float) ($actualWeight ?: 0) : (float) ($quantity ?: 0);
             $canShowPrice = $specificationsComplete
                 && $amountForTotal > 0
+                && $stockAmount > 0
                 && (! $hasConfiguredSizeOptions || str_starts_with($sizePresetId, 'dimension:') || $sizePresetId === '__custom__')
                 && (! $hasActiveVariants || $matchedVariant !== null || $hasCustomSpecification)
                 && (! $usesDimensionPrices || $dimensionPriceAvailable)
@@ -141,7 +148,7 @@
                     <div><strong>{{ $selectedProduct->name }}</strong><small>{{ $selectedProduct->sku }} · {{ $selectedProduct->category->name }}</small>@if($selectedProduct->brand)<small>{{ $selectedProduct->brand->name }}</small>@endif@if($selectedProduct->description)<small>{{ $selectedProduct->description }}</small>@endif<small>Harga mengikuti ukuran yang dipilih di Atribut Kategori.</small><small>Stok: @quantity($selectedStock) {{ $selectedProduct->pricing_method === 'weight' ? 'kg' : $selectedProduct->unit->abbreviation }}</small></div>
                 </div>
                 @if($selectedStock <= 0)<p class="catalog-error">Stok barang ini habis. Detail tetap bisa dilihat, tetapi barang tidak dapat ditambahkan ke transaksi.</p>@endif
-                <form class="catalog-form pos-item-form" wire:submit="addItem">
+                <form class="catalog-form pos-item-form" wire:submit="orderNow">
                     @if($selectedProduct->category->specifications->isNotEmpty())
                         <section class="pos-size-picker" aria-labelledby="pos-size-picker-title">
                             <div class="pos-size-picker-heading"><strong id="pos-size-picker-title">Pilih ukuran atau spesifikasi barang</strong><small>Daftar dari kategori {{ $selectedProduct->category->name }}</small></div>
@@ -165,13 +172,13 @@
                                             <button type="button" class="pos-spec-option pos-size-preset pos-custom-size-preset {{ $sizePresetId === '__custom__' ? 'active' : '' }}" wire:click="selectSizePreset('__custom__')">Custom</button>
                                         </div>
                                         @if(collect($dimensionSets)->contains(fn ($set) => filled($set['diameter'] ?? null)))
-                                            <span class="pos-spec-option-label mt-3">Diameter besi · harga/kg</span>
+                                            <span class="pos-spec-option-label mt-3">Diameter besi · harga per satuan</span>
                                             <div class="pos-spec-options" role="group" aria-label="Pilihan diameter besi">
                                                 @php($listedDiameters = [])
                                                 @foreach($dimensionSets as $diameterIndex => $diameterSet)
                                                     @if(filled($diameterSet['diameter'] ?? null) && !in_array(mb_strtolower($diameterSet['diameter']), $listedDiameters, true))
                                                         @php($listedDiameters[] = mb_strtolower($diameterSet['diameter']))
-                                                        <button type="button" wire:key="pos-diameter-preset-{{ $diameterIndex }}" class="pos-spec-option {{ $diameterPresetId === 'diameter:'.$diameterIndex ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')" aria-label="Pilih diameter {{ $diameterSet['diameter'] }} dengan harga @rupiah($diameterSet['price'] ?? 0) per kg">{{ $diameterSet['diameter'] }} · @rupiah($diameterSet['price'] ?? 0)/kg</button>
+                                                        <button type="button" wire:key="pos-diameter-preset-{{ $diameterIndex }}" class="pos-spec-option {{ $diameterPresetId === 'diameter:'.$diameterIndex ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')" aria-label="Pilih diameter {{ $diameterSet['diameter'] }} dengan harga @rupiah($diameterSet['price'] ?? 0) per {{ $diameterSet['price_unit'] ?? 'kg' }}">{{ $diameterSet['diameter'] }} · @rupiah($diameterSet['price'] ?? 0)/{{ $diameterSet['price_unit'] ?? 'kg' }}</button>
                                                     @endif
                                                 @endforeach
                                             </div>
@@ -179,14 +186,14 @@
                                         @error('sizePresetId')<small>{{ $message }}</small>@enderror
                                         @if($sizePresetId === '__custom__')
                                             <div class="pos-custom-size-fields">
-                                                @foreach($selectedProduct->category->specifications->whereIn('key', ['bentuk', 'panjang', 'lebar', 'diameter_besi']) as $dimensionSpecification)
+                                                @foreach($selectedSpecifications->whereIn('key', ['bentuk', 'panjang', 'lebar', 'diameter_besi']) as $dimensionSpecification)
                                                     <label>{{ $dimensionSpecification->name }}@if($dimensionSpecification->measurement_unit) ({{ $dimensionSpecification->measurement_unit }})@endif<input type="{{ in_array($dimensionSpecification->data_type, ['number', 'integer'], true) ? 'number' : 'text' }}" @if($dimensionSpecification->data_type === 'number')step="any"@elseif($dimensionSpecification->data_type === 'integer')step="1"@endif wire:model.live.debounce.250ms="customSpecificationInputs.{{ $dimensionSpecification->key }}" maxlength="500" placeholder="Masukkan {{ strtolower($dimensionSpecification->name) }} custom">@error('specificationInputs.'.$dimensionSpecification->key)<small>{{ $message }}</small>@enderror</label>
                                                 @endforeach
                                             </div>
                                         @endif
                                     </div>
                                 @endif
-                                @foreach($selectedProduct->category->specifications as $specification)
+                                @foreach($selectedSpecifications as $specification)
                                     @if($dimensionSets !== [] && in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true))
                                         @continue
                                     @endif
@@ -213,27 +220,36 @@
                             </div>
                         </section>
                     @endif
-                    @if($hasCustomNonDimensionSpecification)
-                        <label>Catatan tambahan<textarea rows="2" wire:model="orderNotes" placeholder="Catatan untuk transaksi"></textarea></label>
-                    @endif
                     <div class="pos-input-grid">
-                        @if($selectedProduct->pricing_method !== 'weight')
-                            <label>Jumlah {{ $selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation }}<input type="number" min="0.001" step="0.001" wire:model.live.debounce.250ms="quantity" placeholder="Masukkan jumlah">@error('quantity')<small>{{ $message }}</small>@enderror</label>
-                        @else
+                        @if($selectedStockBasis === 'weight')
+                            <p class="pos-stock-availability">Stok tersedia <strong>@quantity($selectedStock) kg</strong></p>
+                        @endif
+                        @if($requiresQuantity)
+                            <label>Jumlah {{ $selectedPricingBasis === 'unit' ? $selectedPriceUnit : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation) }}<input type="number" min="0.001" step="0.001" wire:model.live.debounce.250ms="quantity" placeholder="Masukkan jumlah">@error('quantity')<small>{{ $message }}</small>@enderror</label>
+                        @endif
+                        @if($requiresWeight)
                             <label>Berat aktual (kg)<input type="number" min="0.001" step="0.001" wire:model.live.debounce.250ms="actualWeight" placeholder="Masukkan berat">@error('actualWeight')<small>{{ $message }}</small>@enderror</label>
                         @endif
                     </div>
                     @error('productId')<small class="catalog-error">{{ $message }}</small>@enderror
                     @error('specificationInputs')<small class="catalog-error">{{ $message }}</small>@enderror
                     @if($canShowPrice)
-                        <div class="pos-estimated-total"><span>Harga satuan · {{ $selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation) }}</span><strong>@rupiah($selectedUnitPrice)</strong></div>
+                        <div class="pos-estimated-total"><span>Harga satuan · {{ $selectedPriceUnit }}</span><strong>@rupiah($selectedUnitPrice)</strong></div>
                         <div class="pos-estimated-total"><span>Subtotal</span><strong>@rupiah($estimatedTotal)</strong></div>
                     @elseif($hasActiveVariants && $specificationsComplete && !$hasCustomSpecification)
                         <small class="catalog-error">Harga untuk ukuran ini belum diatur admin. Konfigurasikan harga variasi atau custom sebelum melanjutkan.</small>
+                    @elseif($usesDimensionPrices && $specificationsComplete && $selectedDiameter === '')
+                        <small>Pilih diameter besi untuk melihat harga per satuan.</small>
                     @elseif($usesDimensionPrices && $specificationsComplete && ! $dimensionPriceAvailable)
-                        <small class="catalog-error">Harga ukuran atau diameter ini belum tersedia. Lengkapi harga per kg di Atribut Kategori.</small>
+                        <small class="catalog-error">Harga ukuran atau diameter ini belum tersedia. Lengkapi harga di Atribut Kategori.</small>
                     @endif
-                    <button class="button-primary add-item-button" type="submit" data-purchase-submit wire:loading.attr="disabled" wire:target="addItem" @disabled($selectedStock <= 0)>{{ $editingCartKey ? 'Simpan perubahan' : 'Tambah pembelian' }}</button>
+                    <label>Deskripsi atau catatan (opsional)<textarea rows="3" wire:model="orderNotes" maxlength="1000" placeholder="Tambahkan deskripsi atau catatan untuk barang ini"></textarea></label>
+                    <div class="pos-order-actions">
+                        <button class="button-primary add-item-button" type="submit" data-purchase-submit wire:loading.attr="disabled" wire:target="orderNow" @disabled($selectedStock <= 0)>{{ $editingCartKey ? 'Simpan & pesan sekarang' : 'Pesan sekarang' }}</button>
+                        <button class="pos-add-to-cart-button" type="button" wire:click="addItemToCart" wire:loading.attr="disabled" wire:target="addItemToCart" aria-label="Masukkan ke keranjang" title="Masukkan ke keranjang">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M3 4h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
+                        </button>
+                    </div>
                 </form>
             </section>
         </div>
@@ -244,8 +260,8 @@
             <section class="catalog-modal checkout-modal" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
                 <div class="catalog-panel-heading"><div><h2 id="checkout-title">Pembayaran tunai</h2><p>Periksa total transaksi sebelum menyimpan pembayaran.</p></div><button class="button-secondary button-small" type="button" wire:click="cancelCheckout" aria-label="Tutup">Tutup</button></div>
                 <div class="confirmation-summary">
-                    @foreach($cartForDisplay as $item)
-                        <div><span>{{ $item['product_name'] }} · @if($item['pricing_basis'] === 'weight')@quantity($item['actual_weight']) kg @else@quantity($item['quantity']) {{ $item['unit_name'] }}@endif</span><strong>@if($item['price_available'])@rupiah($item['line_total'])@else Harga tidak tersedia @endif</strong></div>
+                    @foreach($selectedCartForDisplay as $item)
+                        <div><span>{{ $item['product_name'] }} · @if($item['pricing_basis'] === 'weight')@quantity($item['actual_weight']) kg @else@quantity($item['quantity']) {{ $item['unit_name'] }}@if($item['actual_weight']) · stok @quantity($item['actual_weight']) kg @endif @endif</span><strong>@if($item['price_available'])@rupiah($item['line_total'])@else Harga tidak tersedia @endif</strong></div>
                     @endforeach
                     <div class="confirmation-total"><span>Total tagihan</span><strong>@rupiah($subtotal)</strong></div>
                 </div>

@@ -19,19 +19,24 @@ document.addEventListener('click', (event) => {
 }, true);
 
 window.addEventListener('purchase-added', (event) => {
-    showPurchaseToast(event.detail.message || 'Barang berhasil ditambahkan ke transaksi.');
+    showPurchaseToast(event.detail.message || 'Barang berhasil ditambahkan ke keranjang.', 'added');
 });
 
 window.addEventListener('purchase-completed', (event) => {
-    showPurchaseToast(event.detail.message || 'Pembayaran berhasil disimpan.');
+    showPurchaseToast(event.detail.message || 'Pembayaran berhasil disimpan.', 'completed');
 });
 
-function showPurchaseToast(messageText) {
+function showPurchaseToast(messageText, type) {
     const toast = document.getElementById('purchase-success-toast');
     const message = document.getElementById('purchase-success-message');
+    const title = document.getElementById('purchase-success-title');
 
     if (toast && message) {
         message.textContent = messageText;
+        toast.classList.toggle('is-completed', type === 'completed');
+        if (title) {
+            title.textContent = type === 'completed' ? 'Pesanan berhasil!' : 'Barang masuk keranjang!';
+        }
         toast.classList.add('is-visible');
         toast.setAttribute('aria-hidden', 'false');
         window.clearTimeout(purchaseToastTimer);

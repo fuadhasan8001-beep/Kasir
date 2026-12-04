@@ -11,6 +11,7 @@ use App\Models\ProductSpecificationValue;
 use App\Models\ProductVariant;
 use App\Models\StockMovement;
 use App\Models\Unit;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -223,6 +224,7 @@ class ManageProducts extends Component
             'categoryId.required' => 'Pilih kategori barang.',
             'purchasePrice.numeric' => 'Harga beli harus berupa angka.',
             'sellingPrice.numeric' => 'Harga jual harus berupa angka.',
+            'stockQuantity.numeric' => 'Stok harus berupa angka saja. Masukkan jumlahnya tanpa huruf atau satuan.',
             'minimumStock.numeric' => 'Stok minimum harus berupa angka.',
         ]);
 
@@ -453,6 +455,15 @@ class ManageProducts extends Component
     public function render(): View
     {
         return view('livewire.products.manage-products', [
+            'lowStockCount' => Product::query()
+                ->where('is_active', true)
+                ->where(function (Builder $query): void {
+                    $query->whereDoesntHave('inventoryLevels', fn (Builder $query) => $query->where('inventory_type', 'finished'))
+                        ->orWhereHas('inventoryLevels', fn (Builder $query) => $query
+                            ->where('inventory_type', 'finished')
+                            ->whereColumn('quantity', '<=', 'products.minimum_stock'));
+                })
+                ->count(),
             'products' => Product::query()
                 ->with(['category', 'brand', 'unit', 'inventoryLevels', 'specificationValues.specification'])
                 ->when($this->search, fn ($query) => $query->where(fn ($query) => $query

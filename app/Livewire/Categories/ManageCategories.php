@@ -23,9 +23,16 @@ class ManageCategories extends Component
 
     public string $description = '';
 
+    /** @var array<int, string> */
+    public array $priceUnits = ['kg', 'batang', 'buah', 'meter', 'lembar', 'roll', 'ton', 'set', 'unit'];
+
     public ?int $editingCategoryId = null;
 
     public bool $showCategoryForm = false;
+
+    public ?int $deletingCategoryId = null;
+
+    public string $deletingCategoryName = '';
 
     public ?int $specificationCategoryId = null;
 
@@ -48,13 +55,14 @@ class ManageCategories extends Component
 
     public string $specificationOptions = '';
 
-    /** @var array{shape: array<int, string>, length: array<int, string>, width: array<int, string>, diameter: array<int, string>, price: array<int, string>} */
+    /** @var array{shape: array<int, string>, length: array<int, string>, width: array<int, string>, diameter: array<int, string>, price: array<int, string>, price_unit: array<int, string>} */
     public array $dimensionOptions = [
         'shape' => [''],
         'length' => [''],
         'width' => [''],
         'diameter' => [''],
         'price' => [''],
+        'price_unit' => ['kg'],
     ];
 
     public bool $specificationAllowCustom = false;
@@ -62,6 +70,11 @@ class ManageCategories extends Component
     public bool $specificationRequired = false;
 
     public ?int $editingSpecificationId = null;
+
+    public function mount(): void
+    {
+        $this->priceUnits = $this->configuredPriceUnits();
+    }
 
     public function boot(): void
     {
@@ -71,6 +84,57 @@ class ManageCategories extends Component
     public function updatedSearch(): void
     {
         $this->resetPage();
+    }
+
+    public function addPriceUnit(): void
+    {
+        if (count($this->priceUnits) >= 20) {
+            $this->addError('priceUnits', 'Maksimal 20 satuan harga.');
+
+            return;
+        }
+
+        $this->priceUnits[] = '';
+        $this->resetValidation('priceUnits');
+    }
+
+    public function removePriceUnit(int $index): void
+    {
+        abort_unless(array_key_exists($index, $this->priceUnits), 404);
+
+        unset($this->priceUnits[$index]);
+        $this->priceUnits = array_values($this->priceUnits);
+        $this->resetValidation('priceUnits');
+        $this->savePriceUnits();
+    }
+
+    public function savePriceUnits(): void
+    {
+        $validated = $this->validate([
+            'priceUnits' => ['required', 'array', 'min:1', 'max:20'],
+            'priceUnits.*' => ['required', 'string', 'max:24'],
+        ], [
+            'priceUnits.*.required' => 'Isi nama satuan atau hapus baris kosong.',
+        ]);
+
+        $priceUnits = collect($validated['priceUnits'])
+            ->map(fn (string $unit): string => trim($unit))
+            ->unique(fn (string $unit): string => mb_strtolower($unit))
+            ->values();
+
+        if ($priceUnits->contains(fn (string $unit): bool => $unit === '') || ! $priceUnits->contains('kg')) {
+            $this->addError('priceUnits', 'Satuan kg wajib tersedia dan setiap satuan harus terisi.');
+
+            return;
+        }
+
+        DB::table('application_settings')->updateOrInsert(
+            ['key' => 'category_price_units'],
+            ['value' => json_encode($priceUnits->all()), 'updated_at' => now(), 'created_at' => now()],
+        );
+
+        $this->priceUnits = $priceUnits->all();
+        session()->flash('status', 'Daftar satuan harga berhasil disimpan.');
     }
 
     public function editCategory(Category $category): void
@@ -118,15 +182,36 @@ class ManageCategories extends Component
         session()->flash('status', 'Kategori berhasil disimpan.');
     }
 
-    public function deleteCategory(Category $category): void
+    public function prepareCategoryDeletion(int $categoryId): void
     {
+        $category = Category::query()->findOrFail($categoryId);
+        $this->deletingCategoryId = $category->id;
+        $this->deletingCategoryName = $category->name;
+    }
 
-        if (Product::withTrashed()->where('category_id', $category->id)->exists() || $category->specifications()->exists()) {
-            throw ValidationException::withMessages(['category' => 'Kategori yang sudah dipakai produk atau spesifikasi tidak dapat dihapus.']);
+    public function deleteCategory(): void
+    {
+        if ($this->deletingCategoryId === null) {
+            return;
+        }
+
+        $category = Category::query()->findOrFail($this->deletingCategoryId);
+
+        if (Product::withTrashed()->where('category_id', $category->id)->exists()) {
+            $this->cancelCategoryDeletion();
+            session()->flash('status', 'Kategori tidak bisa dihapus karena masih dipakai produk. Pindahkan atau hapus permanen produknya terlebih dahulu.');
+
+            return;
         }
 
         $category->delete();
+        $this->cancelCategoryDeletion();
         session()->flash('status', 'Kategori berhasil dihapus.');
+    }
+
+    public function cancelCategoryDeletion(): void
+    {
+        $this->reset('deletingCategoryId', 'deletingCategoryName');
     }
 
     public function openSpecifications(Category $category): void
@@ -147,10 +232,6 @@ class ManageCategories extends Component
             $this->resetDimensionOptions();
             $this->dimensionFormKey++;
 
-            return;
-        }
-
-        if (collect($this->dimensionOptions)->only(['shape', 'length', 'width'])->flatten()->every(fn (string $value): bool => blank($value))) {
             return;
         }
 
@@ -182,6 +263,7 @@ class ManageCategories extends Component
                 ? [$this->storedDimensionSets[$index][$field] ?? '']
                 : [''];
         }
+        $this->dimensionOptions['price_unit'] = ['kg'];
         $this->dimensionFormKey++;
         $this->resetValidation();
     }
@@ -202,8 +284,98 @@ class ManageCategories extends Component
         }
         $this->dimensionOptions['diameter'] = [$this->storedDimensionSets[$index]['diameter']];
         $this->dimensionOptions['price'] = [(string) ($this->storedDimensionSets[$index]['price'] ?? 0)];
+        $this->dimensionOptions['price_unit'] = [$this->storedDimensionSets[$index]['price_unit'] ?? 'kg'];
         $this->dimensionFormKey++;
         $this->resetValidation();
+    }
+
+    public function deleteStoredDimensionSet(int $index, string $type): void
+    {
+        abort_unless(in_array($type, ['size', 'diameter'], true), 404);
+        abort_if($this->specificationCategoryId === null, 404);
+
+        $category = Category::query()->with('specifications')->findOrFail($this->specificationCategoryId);
+        $dimensionSets = collect($this->dimensionSetsForCategory($category));
+        abort_unless($index >= 0 && $dimensionSets->has($index), 404);
+
+        $dimensionSet = $dimensionSets->get($index);
+        $isDiameterOption = filled($dimensionSet['diameter'] ?? null);
+        abort_unless(($type === 'diameter') === $isDiameterOption, 404);
+
+        $fields = $type === 'diameter'
+            ? ['diameter' => 'diameter_besi']
+            : ['shape' => 'bentuk', 'length' => 'panjang', 'width' => 'lebar'];
+
+        foreach ($fields as $field => $key) {
+            $value = trim((string) ($dimensionSet[$field] ?? ''));
+
+            if ($value !== '' && $this->dimensionOptionIsInUse($category, $key, $value)) {
+                session()->flash('status', 'Pilihan tidak bisa dihapus karena masih dipakai produk atau variasi.');
+
+                return;
+            }
+        }
+
+        $dimensionSets->forget($index);
+        $dimensionSets = $dimensionSets->values();
+
+        DB::transaction(function () use ($category, $dimensionSets): void {
+            foreach ([
+                'shape' => ['name' => 'Bentuk', 'key' => 'bentuk'],
+                'length' => ['name' => 'Panjang', 'key' => 'panjang'],
+                'width' => ['name' => 'Lebar', 'key' => 'lebar'],
+                'diameter' => ['name' => 'Diameter besi', 'key' => 'diameter_besi'],
+            ] as $field => $definition) {
+                $options = $dimensionSets
+                    ->map(fn (array $set): string => (string) ($set[$field] ?? ''))
+                    ->filter()
+                    ->unique()
+                    ->values();
+                $specification = $category->specifications->firstWhere('key', $definition['key']);
+
+                if ($options->isEmpty()) {
+                    if ($specification !== null && ! $specification->values()->exists()) {
+                        $hasVariantReference = ProductVariant::query()
+                            ->whereHas('product', fn ($query) => $query->where('category_id', $category->id))
+                            ->get()
+                            ->contains(fn (ProductVariant $variant): bool => array_key_exists($definition['key'], $variant->specifications ?? []));
+
+                        if (! $hasVariantReference) {
+                            $specification->delete();
+                        } else {
+                            $specification->update(['options' => []]);
+                        }
+                    } elseif ($specification !== null) {
+                        $specification->update(['options' => []]);
+                    }
+
+                    continue;
+                }
+
+                ProductSpecification::query()->updateOrCreate(
+                    ['category_id' => $category->id, 'key' => $definition['key']],
+                    [
+                        'name' => $definition['name'],
+                        'data_type' => 'text',
+                        'measurement_unit' => null,
+                        'options' => $options->all(),
+                        'allow_custom' => false,
+                        'is_required' => false,
+                        'sort_order' => array_search($definition['key'], ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true),
+                    ],
+                );
+            }
+
+            $category->dimension_sets = $dimensionSets->all();
+            $category->save();
+        });
+
+        $this->storedDimensionSets = $dimensionSets->all();
+        $this->editingDimensionSetIndex = null;
+        $this->editingDimensionType = null;
+        $this->resetDimensionOptions();
+        $this->dimensionFormKey++;
+        session()->flash('status', $type === 'diameter' ? 'Diameter berhasil dihapus.' : 'Ukuran berhasil dihapus.');
     }
 
     public function cancelDimensionSetEdit(): void
@@ -247,12 +419,13 @@ class ManageCategories extends Component
         }
         $this->dimensionOptions['diameter'][] = '';
         $this->dimensionOptions['price'][] = '';
-        $this->resetValidation(['dimensionOptions.diameter', 'dimensionOptions.price']);
+        $this->dimensionOptions['price_unit'][] = 'kg';
+        $this->resetValidation(['dimensionOptions.diameter', 'dimensionOptions.price', 'dimensionOptions.price_unit']);
     }
 
     public function removeDiameterOption(int $index): void
     {
-        foreach (['diameter', 'price'] as $field) {
+        foreach (['diameter', 'price', 'price_unit'] as $field) {
             if (array_key_exists($index, $this->dimensionOptions[$field])) {
                 unset($this->dimensionOptions[$field][$index]);
                 $this->dimensionOptions[$field] = array_values($this->dimensionOptions[$field]);
@@ -261,12 +434,19 @@ class ManageCategories extends Component
                 $this->dimensionOptions[$field] = [''];
             }
         }
-        $this->resetValidation(['dimensionOptions.diameter', 'dimensionOptions.price']);
+        $this->resetValidation(['dimensionOptions.diameter', 'dimensionOptions.price', 'dimensionOptions.price_unit']);
     }
 
     public function saveDimensionOptions(string $type = 'all'): void
     {
         abort_unless(in_array($type, ['all', 'size', 'diameter'], true), 404);
+        $allowedPriceUnits = collect($this->configuredPriceUnits())
+            ->merge(Category::query()->find($this->specificationCategoryId)?->dimension_sets ?? [])
+            ->map(fn (mixed $unit): string => is_array($unit) ? (string) ($unit['price_unit'] ?? '') : (string) $unit)
+            ->filter()
+            ->unique()
+            ->all();
+
         $validated = $this->validate([
             'specificationCategoryId' => ['required', 'integer', 'exists:categories,id'],
             'dimensionOptions' => ['required', 'array'],
@@ -280,6 +460,8 @@ class ManageCategories extends Component
             'dimensionOptions.diameter.*' => ['nullable', 'string', 'max:120'],
             'dimensionOptions.price' => ['required', 'array', 'max:100'],
             'dimensionOptions.price.*' => ['nullable', 'numeric', 'gt:0', 'max:999999999'],
+            'dimensionOptions.price_unit' => ['required', 'array', 'max:100'],
+            'dimensionOptions.price_unit.*' => ['required', 'string', Rule::in($allowedPriceUnits)],
         ]);
 
         $definitions = [
@@ -301,7 +483,7 @@ class ManageCategories extends Component
 
         foreach ($type === 'size' ? [] : $validated['dimensionOptions']['diameter'] as $index => $diameter) {
             if (filled($diameter) && (float) ($validated['dimensionOptions']['price'][$index] ?? 0) <= 0) {
-                throw ValidationException::withMessages(['dimensionOptions.price.'.$index => 'Isi harga per kg untuk diameter ini.']);
+                throw ValidationException::withMessages(['dimensionOptions.price.'.$index => 'Isi harga untuk diameter ini.']);
             }
         }
 
@@ -313,6 +495,7 @@ class ManageCategories extends Component
                 'width' => '',
                 'diameter' => trim($diameter),
                 'price' => (float) ($validated['dimensionOptions']['price'][$index] ?? 0),
+                'price_unit' => $validated['dimensionOptions']['price_unit'][$index] ?? 'kg',
             ])
             ->filter(fn (array $set): bool => $set['diameter'] !== ''))
             ->values();
@@ -422,7 +605,7 @@ class ManageCategories extends Component
         $this->dimensionFormKey++;
 
         session()->flash('status', $type === 'diameter'
-            ? 'Daftar diameter dan harga per kg berhasil disimpan untuk menu Kasir.'
+            ? 'Daftar diameter dan harga per satuan berhasil disimpan untuk menu Kasir.'
             : 'Daftar bentuk dan ukuran berhasil disimpan untuk menu Kasir.');
     }
 
@@ -434,7 +617,43 @@ class ManageCategories extends Component
             'width' => [''],
             'diameter' => [''],
             'price' => [''],
+            'price_unit' => ['kg'],
         ];
+    }
+
+    private function dimensionOptionIsInUse(Category $category, string $key, string $value): bool
+    {
+        $specification = $category->specifications->firstWhere('key', $key);
+
+        if ($specification?->values()->where('value', $value)->exists()) {
+            return true;
+        }
+
+        return ProductVariant::query()
+            ->whereHas('product', fn ($query) => $query->where('category_id', $category->id))
+            ->get()
+            ->contains(fn (ProductVariant $variant): bool => ($variant->specifications[$key] ?? null) === $value);
+    }
+
+    /** @return array<int, string> */
+    private function configuredPriceUnits(): array
+    {
+        $storedPriceUnits = DB::table('application_settings')
+            ->where('key', 'category_price_units')
+            ->value('value');
+        $priceUnits = is_string($storedPriceUnits) ? json_decode($storedPriceUnits, true) : $storedPriceUnits;
+
+        if (! is_array($priceUnits)) {
+            return ['kg', 'batang', 'buah', 'meter', 'lembar', 'roll', 'ton', 'set', 'unit'];
+        }
+
+        $priceUnits = collect($priceUnits)
+            ->filter(fn (mixed $unit): bool => is_string($unit) && filled($unit))
+            ->map(fn (string $unit): string => trim($unit))
+            ->unique(fn (string $unit): string => mb_strtolower($unit))
+            ->values();
+
+        return $priceUnits->contains('kg') ? $priceUnits->all() : ['kg', ...$priceUnits->all()];
     }
 
     /**
@@ -443,7 +662,7 @@ class ManageCategories extends Component
     private function dimensionSetsForCategory(Category $category): array
     {
         if (is_array($category->dimension_sets) && $category->dimension_sets !== []) {
-            return array_map(fn (array $set): array => [...$set, 'price' => ($set['type'] ?? null) === 'size' ? '' : (float) ($set['price'] ?? 0)], $category->dimension_sets);
+            return array_map(fn (array $set): array => [...$set, 'price' => ($set['type'] ?? null) === 'size' ? '' : (float) ($set['price'] ?? 0), 'price_unit' => $set['price_unit'] ?? 'kg'], $category->dimension_sets);
         }
 
         $fieldByKey = [
@@ -467,6 +686,7 @@ class ManageCategories extends Component
             }
 
             $dimensionSet['price'] = 0.0;
+            $dimensionSet['price_unit'] = 'kg';
 
             if (collect($dimensionSet)->contains(fn (string $value): bool => filled($value))) {
                 $dimensionSets[] = $dimensionSet;
@@ -616,7 +836,7 @@ class ManageCategories extends Component
         ];
         $savedDiameterOptions = collect($selectedCategory?->dimension_sets ?? [])
             ->filter(fn (array $set): bool => filled($set['diameter'] ?? null))
-            ->map(fn (array $set, int $index): array => ['diameter' => $set['diameter'], 'price' => $set['price'] ?? 0, 'index' => $index])
+            ->map(fn (array $set, int $index): array => ['diameter' => $set['diameter'], 'price' => $set['price'] ?? 0, 'price_unit' => $set['price_unit'] ?? 'kg', 'index' => $index])
             ->unique(fn (array $diameter): string => mb_strtolower($diameter['diameter']))
             ->values();
         $savedDimensionSets = collect($selectedCategory?->dimension_sets ?? [])
@@ -647,7 +867,7 @@ class ManageCategories extends Component
                 ->filter();
             if ($savedDiameterOptions->isEmpty()) {
                 $savedDiameterOptions = collect($legacyDimensionOptions->get('diameter_besi')?->options ?? [])
-                    ->map(fn (string $diameter, int $index): array => ['diameter' => $diameter, 'price' => 0, 'index' => $index])
+                    ->map(fn (string $diameter, int $index): array => ['diameter' => $diameter, 'price' => 0, 'price_unit' => 'kg', 'index' => $index])
                     ->values();
             }
         }

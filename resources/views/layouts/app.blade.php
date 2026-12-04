@@ -5,12 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title ?? 'Gunawan Jaya Steel' }} · GJS</title>
-    @vite(['resources/css/app.css', 'resources/css/catalog.css'])
+    @vite(['resources/css/app.css', 'resources/css/catalog.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
 <body class="app-shell">
     <div x-data="{
     mobileMenuOpen: false,
+    logoutConfirmationOpen: false,
     bodyScrollState: null,
     touchStartY: 0,
     scrollGuard: null,
@@ -194,9 +195,9 @@
                         <span class="user-chip-detail"><strong>{{ auth()->user()->name }}</strong><small>Administrator</small></span>
                     </a>
                 </div>
-                <form class="sidebar-logout-form" method="POST" action="{{ route('logout') }}" onsubmit="return confirm('Yakin mau keluar?')">
+                <form id="sidebar-logout-form" class="sidebar-logout-form" method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button type="submit"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M10 17l5-5-5-5M15 12H3m9-8h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/></svg>Logout</button>
+                    <button type="button" x-on:click="logoutConfirmationOpen = true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M10 17l5-5-5-5M15 12H3m9-8h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/></svg>Logout</button>
                 </form>
             </div>
         </aside>
@@ -242,6 +243,21 @@
                 <span>Akun</span>
             </a>
         </nav>
+
+        <div class="catalog-modal-backdrop" x-cloak x-show="logoutConfirmationOpen" x-on:click.self="logoutConfirmationOpen = false">
+            <section class="catalog-modal" role="dialog" aria-modal="true" aria-labelledby="logout-confirmation-title">
+                <div class="catalog-panel-heading">
+                    <div>
+                        <h2 id="logout-confirmation-title">Keluar dari akun?</h2>
+                        <p>Anda akan keluar dari ruang kerja toko.</p>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button class="button-secondary" type="button" x-on:click="logoutConfirmationOpen = false">Batal</button>
+                    <button class="button-danger" type="submit" form="sidebar-logout-form">Ya, logout</button>
+                </div>
+            </section>
+        </div>
 
         @livewireScripts
     </div>

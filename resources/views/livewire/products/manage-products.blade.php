@@ -1,5 +1,8 @@
 <div class="products-livewire">
     @if (session('status'))<div class="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-800">{{ session('status') }}</div>@endif
+    @if ($lowStockCount > 0)
+        <div class="alert alert-danger" role="status"><strong>Perhatian:</strong> {{ $lowStockCount }} barang memiliki stok yang sudah mencapai atau di bawah batas minimum. Lihat status merah pada daftar barang.</div>
+    @endif
     <div class="catalog-panel product-directory-panel">
         <div class="product-directory-heading">
             <div><h2>Katalog barang</h2><p>Data barang, satuan, harga, dan spesifikasi per kategori.</p></div>
@@ -20,7 +23,7 @@
                         @if($diameterPrices->isNotEmpty())
                             <div class="space-y-1">
                                 @foreach($diameterPrices as $diameterPrice)
-                                    <div>{{ $diameterPrice['diameter'] }} · @rupiah($diameterPrice['price'] ?? 0)/kg</div>
+                                    <div>{{ $diameterPrice['diameter'] }} · @rupiah($diameterPrice['price'] ?? 0)/{{ $diameterPrice['price_unit'] ?? 'kg' }}</div>
                                 @endforeach
                             </div>
                         @elseif($product->category->dimension_sets)
@@ -53,8 +56,8 @@
                         <label>Merek<input wire:model="brandName" type="text" maxlength="120" placeholder="Merek (opsional)">@error('brandName')<small>{{ $message }}</small>@enderror</label>
                         <label>Kategori<select wire:model.live="categoryId"><option value="">Pilih kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select>@error('categoryId')<small>{{ $message }}</small>@enderror</label>
                         <label>Metode harga<div class="catalog-input flex min-h-11 items-center bg-neutral-100 text-neutral-700">Per kilogram</div><input type="hidden" wire:model="pricingMethod" value="weight"></label>
-                        <label>{{ $editingProductId ? 'Stok saat ini' : 'Stok awal (barang masuk)' }} (kg)<input wire:model="stockQuantity" type="number" min="0" step="0.001">@if(!$editingProductId)<small>Jumlah barang yang tersedia saat produk pertama kali ditambahkan.</small>@endif @error('stockQuantity')<small>{{ $message }}</small>@enderror</label>
-                        <label>Stok minimum<input wire:model="minimumStock" type="number" min="0" step="0.001"><small>Pemberitahuan stok menipis muncul saat stok mencapai batas ini. Bisa diubah kapan saja.</small>@error('minimumStock')<small>{{ $message }}</small>@enderror</label>
+                        <label>{{ $editingProductId ? 'Stok saat ini' : 'Stok awal (barang masuk)' }} (kg)<input wire:model="stockQuantity" type="number" min="0" step="0.001"><small>Masukkan angka saja, misalnya 5 atau 2.5. Satuan stok adalah kg.</small>@if(!$editingProductId)<small>Jumlah barang yang tersedia saat produk pertama kali ditambahkan.</small>@endif @error('stockQuantity')<small>{{ $message }}</small>@enderror</label>
+                        <label>Stok minimum (kg)<input wire:model="minimumStock" type="number" min="0" step="0.001"><small>Pemberitahuan stok menipis muncul saat stok mencapai batas ini. Bisa diubah kapan saja.</small>@error('minimumStock')<small>{{ $message }}</small>@enderror</label>
                         <label class="!flex !flex-row !items-center gap-2"><input class="!w-4" wire:model="isActive" type="checkbox">Barang aktif</label>
                     </div>
                     <label>Deskripsi<textarea wire:model="description" rows="3" placeholder="Catatan produk (opsional)"></textarea>@error('description')<small>{{ $message }}</small>@enderror</label>
