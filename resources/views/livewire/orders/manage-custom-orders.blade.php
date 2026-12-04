@@ -12,7 +12,7 @@
                         $usesDiameterPrices = collect($dimensionSets)->contains(fn ($set) => filled($set['diameter'] ?? null));
                         $hasSizeOptions = collect($dimensionSets)->contains(fn ($set) => filled($set['shape'] ?? null) || filled($set['length'] ?? null) || filled($set['width'] ?? null));
                         $selectedOrderSpecifications = [];
-                        foreach ($selectedProduct->category->specifications as $specification) {
+                        foreach ($visibleOrderSpecifications as $specification) {
                             $selection = $specificationInputs[$specification->key] ?? '';
                             $value = $selection === '__custom__' ? ($customSpecificationInputs[$specification->key] ?? '') : $selection;
                             if (filled($value)) {
@@ -42,18 +42,18 @@
                                     </div></div>
                                 @endif
                                 @if($usesDiameterPrices)
-                                    <div class="pos-spec-option-group"><span class="pos-spec-option-label">Diameter besi · harga per kg</span><div class="pos-spec-options" role="group" aria-label="Pilihan diameter besi">
+                                    <div class="pos-spec-option-group"><span class="pos-spec-option-label">Diameter besi · harga per satuan</span><div class="pos-spec-options" role="group" aria-label="Pilihan diameter besi">
                                         @php($listedDiameters = [])
                                         @foreach($dimensionSets as $diameterIndex => $dimensionSet)
                                             @if(filled($dimensionSet['diameter'] ?? null) && !in_array(mb_strtolower($dimensionSet['diameter']), $listedDiameters, true))
                                                 @php($listedDiameters[] = mb_strtolower($dimensionSet['diameter']))
-                                                <button type="button" wire:key="order-diameter-{{ $diameterIndex }}" class="pos-spec-option {{ ($specificationInputs['diameter_besi'] ?? '') === $dimensionSet['diameter'] ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')">{{ $dimensionSet['diameter'] }} · @rupiah($dimensionSet['price'] ?? 0)/kg</button>
+                                                <button type="button" wire:key="order-diameter-{{ $diameterIndex }}" class="pos-spec-option {{ ($specificationInputs['diameter_besi'] ?? '') === $dimensionSet['diameter'] ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')">{{ $dimensionSet['diameter'] }} · @rupiah($dimensionSet['price'] ?? 0)/{{ $dimensionSet['price_unit'] ?? 'kg' }}</button>
                                             @endif
                                         @endforeach
                                     </div>@error('diameterPresetId')<small>{{ $message }}</small>@enderror</div>
                                 @endif
                             @endif
-                            @foreach($selectedProduct->category->specifications as $specification)
+                            @foreach($visibleOrderSpecifications as $specification)
                                 @if($dimensionSets !== [] && in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true))
                                     @if($sizePresetId === '__custom__' && in_array($specification->key, ['bentuk', 'panjang', 'lebar'], true))
                                         <label>{{ $specification->name }}@if($specification->measurement_unit) ({{ $specification->measurement_unit }})@endif<input type="{{ in_array($specification->data_type, ['number', 'integer'], true) ? 'number' : 'text' }}" @if($specification->data_type === 'number')step="any"@elseif($specification->data_type === 'integer')step="1"@endif wire:model.live.debounce.250ms="customSpecificationInputs.{{ $specification->key }}" placeholder="Masukkan {{ strtolower($specification->name) }} custom"></label>
@@ -82,6 +82,7 @@
                     @endif
                     @error('sizePresetId')<small class="catalog-error">{{ $message }}</small>@enderror
                     <div class="pos-input-grid">
+                        @if($priceBasis === 'weight')<p class="pos-stock-availability">Stok tersedia <strong>@quantity((float) ($selectedProduct->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0)) kg</strong></p>@endif
                         @if($priceBasis !== 'weight')<label>Jumlah {{ $selectedProduct->unit->abbreviation }}<input type="number" min="0.001" step="0.001" wire:model.live="quantity">@error('quantity')<small>{{ $message }}</small>@enderror</label>@else<label>Berat estimasi (kg)<input type="number" min="0.001" step="0.001" wire:model.live="estimatedWeight">@error('estimatedWeight')<small>{{ $message }}</small>@enderror</label>@endif
                         @if($priceBasis === 'weight' && $selectedProduct->pricing_method !== 'weight')<label>Jumlah {{ $selectedProduct->unit->abbreviation }}<input type="number" min="0.001" step="0.001" wire:model.live="quantity">@error('quantity')<small>{{ $message }}</small>@enderror</label>@endif
                     </div>
@@ -125,30 +126,8 @@
         <section class="catalog-panel order-list-panel">
             <div class="catalog-panel-heading"><div><h2>Daftar pesanan</h2><p>Pantau produksi, stok barang jadi, dan pengambilan.</p></div></div>
             <div class="pos-input-grid"><input class="catalog-input" type="search" wire:model.live.debounce.300ms="search" placeholder="Cari nomor atau pelanggan"><select class="catalog-input" wire:model.live="statusFilter"><option value="">Semua status</option>@foreach(['pending'=>'Menunggu','producing'=>'Diproduksi','made'=>'Selesai dibuat','ready'=>'Siap diambil','delivered'=>'Selesai','canceled'=>'Dibatalkan'] as $value=>$label)<option value="{{ $value }}">{{ $label }}</option>@endforeach</select></div>
-            <div class="orders-list">
-                @forelse($orders as $order)
-                    <article class="order-card" wire:key="order-{{ $order->id }}">
-                        <div class="order-card-main"><div><div class="order-heading"><strong>{{ $order->order_number }}</strong><span class="catalog-status">{{ ['pending'=>'Menunggu','producing'=>'Diproduksi','made'=>'Selesai dibuat','ready'=>'Siap diambil','delivered'=>'Selesai','canceled'=>'Dibatalkan'][$order->status] }}</span></div><p>{{ $order->customer_name }} @if($order->customer_phone)· {{ $order->customer_phone }}@endif</p><small>{{ $order->items->count() }} jenis barang · {{ $order->order_date->format('d/m/Y') }} · Pengambilan {{ $order->estimated_completion_date?->format('d/m/Y') ?? 'belum dijadwalkan' }}</small></div><div class="order-money"><strong>@rupiah($order->total_price)</strong><small>Nilai pesanan</small></div></div>
-                        @error('orderStatus')<small class="catalog-error">{{ $message }}</small>@enderror
-                        <button class="button-secondary button-small" type="button" wire:click="showDetails({{ $order->id }})">{{ $expandedOrderId === $order->id ? 'Perbarui detail' : 'Detail pesanan' }}</button>
-                        @if($expandedOrderId === $order->id)
-                            <div class="order-details">
-                                @foreach($order->items as $item)
-                                    <div class="order-draft-item"><span><strong>{{ $item->product_name }}</strong><small>@quantity($item->quantity) {{ $item->stock_unit }} · {{ $item->price_basis === 'weight' ? 'harga/kg' : ($item->price_basis === 'unit' ? 'harga/satuan' : 'harga tetap') }}</small>@if($item->diameter || $item->shape || $item->specifications)<small>{{ $item->diameter }} {{ $item->shape }} {{ collect($item->specifications ?? [])->map(fn($v,$k)=>$k.': '.$v)->implode(' · ') }}</small>@endif</span><strong>@rupiah($item->total_price)</strong></div>
-                                    @if(in_array($order->status, ['producing','made','ready'], true))<div class="pos-input-grid order-item-edit"><label>Berat aktual (kg)<input type="number" min="0.001" step="0.001" wire:model="itemChanges.{{ $item->id }}.actual_weight">@error('itemChanges.'.$item->id.'.actual_weight')<small>{{ $message }}</small>@enderror</label><label>{{ $item->price_basis === 'weight' ? 'Harga per kg' : ($item->price_basis === 'unit' ? 'Harga per satuan' : 'Harga total') }}<input type="number" min="0.01" step="1" wire:model="itemChanges.{{ $item->id }}.agreed_price">@error('itemChanges.'.$item->id.'.agreed_price')<small>{{ $message }}</small>@enderror</label></div>@endif
-                                @endforeach
-                                @if($order->status === 'pending')<button class="button-primary button-small" wire:click="transitionOrderStatus({{ $order->id }}, 'producing')">Mulai produksi</button>@elseif($order->status === 'producing')<button class="button-primary button-small" wire:click="transitionOrderStatus({{ $order->id }}, 'made')">Simpan detail & tandai selesai dibuat</button>@elseif($order->status === 'made')<button class="button-primary button-small" wire:click="transitionOrderStatus({{ $order->id }}, 'ready')">Tandai siap diambil</button>@elseif($order->status === 'ready')<button class="button-primary button-small" wire:click="preparePayment({{ $order->id }})">Terima pembayaran tunai</button>@endif
-                                @if(in_array($order->status,['pending','producing','made'],true))<div class="cancel-order"><label>Alasan pembatalan<input wire:model="cancellationReason"></label><button class="button-danger button-small" wire:click="transitionOrderStatus({{ $order->id }}, 'canceled')" wire:confirm="Batalkan pesanan ini?">Batalkan</button>@error('cancellationReason')<small>{{ $message }}</small>@enderror</div>@endif
-                                @if($order->stockMovements->isNotEmpty())<div class="order-timeline"><strong>Pergerakan stok pesanan</strong>@foreach($order->stockMovements as $movement)<div class="timeline-row"><span>{{ $movement->movement_type === 'custom_order_ready' ? 'Barang jadi masuk' : 'Barang diambil' }} · @quantity(abs($movement->quantity)) {{ $movement->product?->unit?->abbreviation ?? '' }}</span><small>{{ $movement->created_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</small></div>@endforeach</div>@endif
-                            </div>
-                        @endif
-                    </article>
-                @empty<p class="empty-state">Belum ada pesanan.</p>@endforelse
-            </div>{{ $orders->links() }}
+            @include('livewire.orders.order-list')
         </section>
     </div>
-    @if($paymentOrderId)
-        @php($paymentOrder = $orders->getCollection()->firstWhere('id', $paymentOrderId))
-        @if($paymentOrder)@php($paymentTotal = $paymentOrder->items->sum(function ($item) use ($itemChanges) { $values = $itemChanges[$item->id] ?? []; $weight = filled($values['actual_weight'] ?? null) ? (float) $values['actual_weight'] : (float) ($item->actual_weight ?? 0); $price = filled($values['agreed_price'] ?? null) ? (float) $values['agreed_price'] : (float) ($item->agreed_price ?? 0); return match ($item->price_basis) { 'weight' => $weight * $price, 'unit' => (float) $item->quantity * $price, default => $price }; }))<div class="catalog-modal-backdrop"><section class="catalog-modal checkout-modal" role="dialog" aria-modal="true" aria-labelledby="order-payment-title"><div class="catalog-panel-heading"><div><h2 id="order-payment-title">Pembayaran tunai</h2><p>{{ $paymentOrder->order_number }} · {{ $paymentOrder->customer_name }}</p></div><button class="button-secondary button-small" wire:click="closePayment">Tutup</button></div><div class="confirmation-summary">@foreach($paymentOrder->items as $item)<div><span>{{ $item->product_name }}</span><strong>@rupiah($item->total_price)</strong></div>@endforeach</div><div class="confirmation-total"><span>Total akhir</span><strong>@rupiah($paymentTotal)</strong></div><label class="cash-input-label">Uang tunai diterima<input class="catalog-input" type="number" min="0" step="1" wire:model.live="amountReceived">@error('amountReceived')<small>{{ $message }}</small>@enderror</label><div class="change-summary"><span>Kembalian</span><strong>@rupiah(max(0, (float) $amountReceived - $paymentTotal))</strong></div><div class="modal-actions"><button class="button-primary" wire:click="confirmPayment" wire:loading.attr="disabled">Simpan pembayaran</button></div></section></div>@endif
-    @endif
+    @include('livewire.orders.payment-modal')
 </div>

@@ -275,7 +275,8 @@ class ManageCustomOrders extends Component
         }
 
         foreach ($product->category->specifications as $specification) {
-            if ($specification->is_required
+            if (! $this->isHiddenOrderSpecification($specification)
+                && $specification->is_required
                 && ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true)
                 && blank($specificationData['values'][$specification->key] ?? null)) {
                 throw ValidationException::withMessages(['specificationInputs.'.$specification->key => 'Spesifikasi '.$specification->name.' wajib dipilih.']);
@@ -766,6 +767,27 @@ class ManageCustomOrders extends Component
         session()->flash('status', 'Status pesanan berhasil diperbarui.');
     }
 
+    public function changeOrderStatus(int $orderId, string $toStatus): void
+    {
+        $order = CustomOrder::query()->with('items')->findOrFail($orderId);
+
+        if ($order->status === $toStatus) {
+            return;
+        }
+
+        if ($toStatus === 'delivered') {
+            $this->preparePayment($orderId);
+
+            return;
+        }
+
+        if (in_array($toStatus, ['made', 'ready'], true)) {
+            $this->showDetails($orderId);
+        }
+
+        $this->transitionOrderStatus($orderId, $toStatus);
+    }
+
     public function toggleDetails(int $orderId): void
     {
         $this->expandedOrderId = $this->expandedOrderId === $orderId ? null : $orderId;
@@ -787,12 +809,16 @@ class ManageCustomOrders extends Component
     public function render(): View
     {
         $selectedProduct = $this->productId
-            ? Product::query()->with(['unit', 'category.specifications', 'variants'])->where('is_active', true)->find($this->productId)
+            ? Product::query()->with(['unit', 'category.specifications', 'variants', 'inventoryLevels'])->where('is_active', true)->find($this->productId)
             : null;
+        $visibleOrderSpecifications = $selectedProduct?->category->specifications
+            ->reject(fn (ProductSpecification $specification): bool => $this->isHiddenOrderSpecification($specification))
+            ->values() ?? collect();
 
         return view('livewire.orders.manage-custom-orders', [
             'products' => Product::query()->with('unit')->where('is_active', true)->orderBy('name')->get(),
             'selectedProduct' => $selectedProduct,
+            'visibleOrderSpecifications' => $visibleOrderSpecifications,
             'dimensionSets' => $selectedProduct ? $this->dimensionSetsForCategory($selectedProduct->category) : [],
             'orders' => CustomOrder::query()
                 ->with(['creator', 'items', 'statusHistories.user', 'stockMovements.user'])
@@ -818,6 +844,10 @@ class ManageCustomOrders extends Component
         $labels = [];
 
         foreach ($specifications as $specification) {
+            if ($this->isHiddenOrderSpecification($specification)) {
+                continue;
+            }
+
             $selected = $this->specificationInputs[$specification->key] ?? '';
             $isCustom = $selected === '__custom__';
             $value = trim($isCustom
@@ -855,13 +885,16 @@ class ManageCustomOrders extends Component
     private function dimensionSetsForCategory(Category $category): array
     {
         if (is_array($category->dimension_sets) && $category->dimension_sets !== []) {
-            return array_map(fn (array $set): array => [
+            $dimensionSets = array_map(fn (array $set): array => [
                 'shape' => (string) ($set['shape'] ?? ''),
                 'length' => (string) ($set['length'] ?? ''),
                 'width' => (string) ($set['width'] ?? ''),
                 'diameter' => (string) ($set['diameter'] ?? ''),
                 'price' => ($set['type'] ?? null) === 'size' || ! is_numeric($set['price'] ?? null) ? null : (float) $set['price'],
+                'price_unit' => (string) ($set['price_unit'] ?? 'kg'),
             ], $category->dimension_sets);
+
+            return $this->removeBarLengthOptions($category, $dimensionSets);
         }
 
         $fieldByKey = ['shape' => 'bentuk', 'length' => 'panjang', 'width' => 'lebar', 'diameter' => 'diameter_besi'];
@@ -885,7 +918,32 @@ class ManageCustomOrders extends Component
             }
         }
 
-        return $dimensionSets;
+        return $this->removeBarLengthOptions($category, $dimensionSets);
+    }
+
+    /**
+     * @param  array<int, array{shape: string, length: string, width: string, diameter: string, price: float|null}>  $dimensionSets
+     * @return array<int, array{shape: string, length: string, width: string, diameter: string, price: float|null}>
+     */
+    private function removeBarLengthOptions(Category $category, array $dimensionSets): array
+    {
+        if (! $category->specifications->contains(fn (ProductSpecification $specification): bool => $this->isHiddenOrderSpecification($specification, 'panjang_batang'))) {
+            return $dimensionSets;
+        }
+
+        return array_map(fn (array $set): array => [...$set, 'length' => ''], $dimensionSets);
+    }
+
+    private function isHiddenOrderSpecification(ProductSpecification $specification, ?string $field = null): bool
+    {
+        $normalizedSpecification = Str::snake(Str::lower($specification->key.' '.$specification->name));
+
+        if ($field !== null) {
+            return str_contains($normalizedSpecification, $field);
+        }
+
+        return str_contains($normalizedSpecification, 'panjang_batang')
+            || str_contains($normalizedSpecification, 'berat_per_batang');
     }
 
     private function hasConfiguredDiameterPrices(Category $category): bool
