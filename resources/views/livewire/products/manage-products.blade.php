@@ -23,7 +23,11 @@
                         @if($diameterPrices->isNotEmpty())
                             <div class="space-y-1">
                                 @foreach($diameterPrices as $diameterPrice)
-                                    <div>{{ $diameterPrice['diameter'] }} · @rupiah($diameterPrice['price'] ?? 0)/{{ $diameterPrice['price_unit'] ?? 'kg' }}</div>
+                                    @php($prices = collect($diameterPrice['prices'] ?? []))
+                                    @if($prices->isEmpty() && is_numeric($diameterPrice['price'] ?? null) && (float) $diameterPrice['price'] > 0)
+                                        @php($prices = collect([$diameterPrice['price_unit'] ?? 'kg' => $diameterPrice['price']]))
+                                    @endif
+                                    <div><strong>{{ $diameterPrice['diameter'] }}</strong>@foreach($prices as $priceUnit => $price)<small class="block">@rupiah($price)/{{ $priceUnit }}</small>@endforeach</div>
                                 @endforeach
                             </div>
                         @elseif($product->category->dimension_sets)

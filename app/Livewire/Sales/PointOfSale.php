@@ -44,6 +44,8 @@ class PointOfSale extends Component
 
     public string $width = '';
 
+    public string $height = '';
+
     public string $customSpecification = '';
 
     public string $orderNotes = '';
@@ -55,6 +57,8 @@ class PointOfSale extends Component
     public string $sizePresetId = '';
 
     public string $diameterPresetId = '';
+
+    public string $selectedDimensionPriceUnit = '';
 
     public ?string $editingCartKey = null;
 
@@ -148,8 +152,8 @@ class PointOfSale extends Component
         $product = Product::query()->with(['category.specifications', 'variants'])->findOrFail($this->productId);
 
         if ($value === '__custom__') {
+            $this->selectedDimensionPriceUnit = '';
             $this->specificationInputs = $product->category->specifications
-                ->whereIn('key', ['bentuk', 'panjang', 'lebar', 'diameter_besi'])
                 ->mapWithKeys(fn (ProductSpecification $specification): array => [$specification->key => '__custom__'])
                 ->all();
 
@@ -158,7 +162,7 @@ class PointOfSale extends Component
 
         if (str_starts_with($value, 'dimension:')) {
             $index = filter_var(substr($value, strlen('dimension:')), FILTER_VALIDATE_INT);
-            $dimensionSet = $index === false ? null : ($this->dimensionSetsForCategory($product->category)[$index] ?? null);
+            $dimensionSet = $index === false ? null : ($this->dimensionSetsForCategory($product->category, $product)[$index] ?? null);
 
             if ($dimensionSet === null) {
                 $this->sizePresetId = '';
@@ -171,12 +175,14 @@ class PointOfSale extends Component
                 'bentuk' => 'shape',
                 'panjang' => 'length',
                 'lebar' => 'width',
+                'tinggi' => 'height',
             ];
             $this->specificationInputs = $product->category->specifications
                 ->mapWithKeys(fn (ProductSpecification $specification): array => array_key_exists($specification->key, $fieldByKey)
                     ? [$specification->key => (string) ($dimensionSet[$fieldByKey[$specification->key]] ?? '')]
                     : [$specification->key => ($specification->key === 'diameter_besi' ? $selectedDiameter : '')])
                 ->all();
+            $this->setDefaultDimensionPriceUnit($product);
             $this->resetValidation('sizePresetId');
 
             return;
@@ -192,7 +198,24 @@ class PointOfSale extends Component
         }
 
         $this->specificationInputs = $variant->specifications;
+        $this->setDefaultDimensionPriceUnit($product);
         $this->resetValidation('sizePresetId');
+    }
+
+    public function selectDimensionPriceUnit(string $priceUnit): void
+    {
+        if ($this->productId === null) {
+            return;
+        }
+
+        $product = Product::query()->with('category')->findOrFail($this->productId);
+        $dimensionSet = $this->dimensionSetForSpecifications($product->category, $this->specificationInputs, $priceUnit, $product);
+        $prices = $this->pricesForDimensionSet($dimensionSet);
+
+        abort_unless(isset($prices[$priceUnit]) && $prices[$priceUnit] > 0, 404);
+
+        $this->selectedDimensionPriceUnit = $priceUnit;
+        $this->resetValidation(['actualWeight', 'quantity', 'dimensionPriceUnit']);
     }
 
     public function selectSizePreset(string $sizePresetId): void
@@ -215,7 +238,7 @@ class PointOfSale extends Component
 
         $index = filter_var(substr($value, strlen('diameter:')), FILTER_VALIDATE_INT);
         $product = Product::query()->with('category.specifications')->findOrFail($this->productId);
-        $dimensionSet = $index === false ? null : ($this->dimensionSetsForCategory($product->category)[$index] ?? null);
+        $dimensionSet = $index === false ? null : ($this->dimensionSetsForCategory($product->category, $product)[$index] ?? null);
 
         if ($dimensionSet === null || blank($dimensionSet['diameter'] ?? null)) {
             $this->diameterPresetId = '';
@@ -226,6 +249,7 @@ class PointOfSale extends Component
 
         $this->specificationInputs['diameter_besi'] = (string) $dimensionSet['diameter'];
         unset($this->customSpecificationInputs['diameter_besi']);
+        $this->setDefaultDimensionPriceUnit($product);
         $this->resetValidation('diameterPresetId');
     }
 
@@ -268,10 +292,12 @@ class PointOfSale extends Component
             ->where('is_active', true)
             ->findOrFail($validated['productId']);
 
-        if ($this->hasConfiguredSizeOptions($product->category) && ! str_starts_with($this->sizePresetId, 'dimension:') && $this->sizePresetId !== '__custom__') {
+        $hasSelectedVariant = ctype_digit($this->sizePresetId) && $product->variants->contains(fn (ProductVariant $variant): bool => $variant->is_active && (string) $variant->id === $this->sizePresetId);
+
+        if ($this->hasConfiguredSizeOptions($product->category, $product) && ! str_starts_with($this->sizePresetId, 'dimension:') && $this->sizePresetId !== '__custom__' && ! $hasSelectedVariant) {
             throw ValidationException::withMessages(['sizePresetId' => 'Pilih ukuran bentuk atau panjang terlebih dahulu.']);
         }
-        if (collect($this->dimensionSetsForCategory($product->category))->contains(fn (array $set): bool => filled($set['diameter'] ?? null))
+        if (collect($this->dimensionSetsForCategory($product->category, $product))->contains(fn (array $set): bool => filled($set['diameter'] ?? null))
             && ! str_starts_with($this->diameterPresetId, 'diameter:')
             && ($normalizedDiameter = trim($this->specificationInputs['diameter_besi'] ?? '')) === '') {
             throw ValidationException::withMessages(['diameterPresetId' => 'Pilih diameter besi terlebih dahulu.']);
@@ -279,13 +305,13 @@ class PointOfSale extends Component
 
         if (str_starts_with($this->sizePresetId, 'dimension:')) {
             $dimensionIndex = filter_var(substr($this->sizePresetId, strlen('dimension:')), FILTER_VALIDATE_INT);
-            $dimensionSet = $dimensionIndex === false ? null : ($this->dimensionSetsForCategory($product->category)[$dimensionIndex] ?? null);
+            $dimensionSet = $dimensionIndex === false ? null : ($this->dimensionSetsForCategory($product->category, $product)[$dimensionIndex] ?? null);
 
             if ($dimensionSet === null) {
                 throw ValidationException::withMessages(['sizePresetId' => 'Pilih ukuran yang masih tersedia.']);
             }
 
-            foreach (['bentuk' => 'shape', 'panjang' => 'length', 'lebar' => 'width'] as $key => $field) {
+            foreach (['bentuk' => 'shape', 'panjang' => 'length', 'lebar' => 'width', 'tinggi' => 'height'] as $key => $field) {
                 if (trim($this->specificationInputs[$key] ?? '') !== trim($dimensionSet[$field] ?? '')) {
                     throw ValidationException::withMessages(['sizePresetId' => 'Pilihan ukuran berubah. Pilih ukuran dari daftar kembali.']);
                 }
@@ -300,9 +326,12 @@ class PointOfSale extends Component
 
         $actualWeight = filled($validated['actualWeight']) ? (float) $validated['actualWeight'] : null;
         $enteredQuantity = filled($validated['quantity']) ? (float) $validated['quantity'] : null;
-        $dimensionSet = $this->dimensionSetForSpecifications($product->category, $normalizedSpecifications['values']);
-        $pricingBasis = $dimensionSet !== null
-            ? (($dimensionSet['price_unit'] ?? 'kg') === 'kg' ? 'weight' : 'unit')
+        $dimensionSet = $this->dimensionSetForSpecifications($product->category, $normalizedSpecifications['values'], $this->selectedDimensionPriceUnit, $product);
+        $dimensionStockKey = $this->dimensionStockKeyForSpecifications($product->category, $normalizedSpecifications['values'], $this->selectedDimensionPriceUnit, $product);
+        $dimensionPrices = $this->pricesForDimensionSet($dimensionSet);
+        $priceUnit = $this->resolveDimensionPriceUnit($dimensionSet, $this->selectedDimensionPriceUnit);
+        $pricingBasis = $dimensionSet !== null && $dimensionPrices !== []
+            ? ($priceUnit === 'kg' ? 'weight' : 'unit')
             : ($product->pricing_method === 'weight' ? 'weight' : 'unit');
         $quantity = $pricingBasis === 'weight' && $product->pricing_method === 'weight'
             ? $actualWeight
@@ -320,11 +349,11 @@ class PointOfSale extends Component
         $matchedVariant = $this->findMatchingVariant($product, $normalizedSpecifications['values'], $normalizedSpecifications['custom_keys']);
         $unitPrice = $matchedVariant ? (float) $matchedVariant->selling_price : (float) $product->selling_price;
 
-        if ($this->hasConfiguredDiameterPrices($product->category)) {
-            $dimensionPrice = $dimensionSet['price'] ?? null;
+        if ($this->hasConfiguredDiameterPrices($product->category, $product)) {
+            $dimensionPrice = $dimensionPrices[$priceUnit] ?? null;
 
             if (! is_numeric($dimensionPrice) || (float) $dimensionPrice <= 0) {
-                throw ValidationException::withMessages(['sizePresetId' => 'Harga untuk diameter ini belum diatur. Lengkapi harga di Atribut Kategori.']);
+                throw ValidationException::withMessages(['sizePresetId' => 'Harga untuk satuan ini belum diatur pada spesifikasi kategori.']);
             }
 
             $unitPrice = (float) $dimensionPrice;
@@ -346,7 +375,23 @@ class PointOfSale extends Component
 
             return;
         }
-        $availableStock = (float) ($product->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0);
+        $dimensionStocks = $product->dimension_stocks ?? [];
+
+        if ($dimensionStockKey !== null && ! array_key_exists($dimensionStockKey, $dimensionStocks)) {
+            $this->addError('sizePresetId', 'Stok untuk varian ini belum diatur pada Data Barang.');
+
+            return;
+        }
+
+        if ($dimensionStockKey === null && ($dimensionStocks !== [] || $this->hasConfiguredStockDimensions($product->category, $product))) {
+            $this->addError('sizePresetId', 'Pilih varian yang stoknya sudah diatur pada Data Barang.');
+
+            return;
+        }
+
+        $availableStock = $dimensionStockKey !== null
+            ? (float) $dimensionStocks[$dimensionStockKey]
+            : (float) ($product->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0);
 
         if ($stockQuantity > $availableStock) {
             $this->addError('quantity', 'Jumlah melebihi stok tersedia ('.rtrim(rtrim(number_format($availableStock, 3, ',', '.'), '0'), ',').' '.$product->unit->abbreviation.').');
@@ -354,8 +399,8 @@ class PointOfSale extends Component
             return;
         }
 
-        $unitName = $dimensionSet !== null
-            ? (string) ($dimensionSet['price_unit'] ?? 'kg')
+        $unitName = $dimensionSet !== null && $dimensionPrices !== []
+            ? $priceUnit
             : ($pricingBasis === 'weight' ? 'kg' : ($product->pricing_method === 'bar' ? 'batang' : $product->unit->abbreviation));
 
         $cartItem = [
@@ -372,6 +417,7 @@ class PointOfSale extends Component
             'actual_weight' => $actualWeight,
             'stock_quantity' => $stockQuantity,
             'stock_unit' => $product->pricing_method === 'weight' ? 'kg' : $product->unit->abbreviation,
+            'stock_dimension_key' => $dimensionStockKey,
             'unit_name' => $unitName,
             'pricing_basis' => $pricingBasis,
             'unit_price' => $unitPrice,
@@ -396,7 +442,7 @@ class PointOfSale extends Component
         $this->selectedCartKeys = array_values(array_intersect($this->selectedCartKeys, array_column($this->cart, 'key')));
 
         $this->reset([
-            'productId', 'actualWeight', 'unitPrice', 'diameter', 'shape', 'length', 'width', 'diameterPresetId',
+            'productId', 'actualWeight', 'unitPrice', 'diameter', 'shape', 'length', 'width', 'height', 'diameterPresetId',
             'customSpecification', 'orderNotes', 'editingCartKey', 'specificationInputs', 'customSpecificationInputs', 'sizePresetId',
         ]);
         $this->showProductDetails = false;
@@ -441,6 +487,7 @@ class PointOfSale extends Component
         $this->actualWeight = $item['actual_weight'] !== null ? (string) $item['actual_weight'] : '';
         $this->priceBasis = $item['pricing_basis'];
         $this->unitPrice = (string) $item['unit_price'];
+        $this->selectedDimensionPriceUnit = (string) ($item['unit_name'] ?? '');
         $this->specificationInputs = $item['specification_values'] ?? [];
         $this->customSpecificationInputs = $item['specification_values'] ?? [];
         $this->sizePresetId = '';
@@ -545,6 +592,7 @@ class PointOfSale extends Component
             'cart.*.specification_custom_keys' => ['nullable', 'array', 'max:30'],
             'cart.*.specification_custom_keys.*' => ['string', 'max:80'],
             'cart.*.specifications.*' => ['string', 'max:500'],
+            'cart.*.unit_name' => ['nullable', 'string', 'max:24'],
             'cart.*.notes' => ['nullable', 'string', 'max:1000'],
         ])->validate();
 
@@ -557,6 +605,7 @@ class PointOfSale extends Component
                 }
 
                 $normalizedCart = [];
+                $dimensionStockDemand = [];
 
                 foreach ($validated['cart'] as $item) {
                     $product = Product::withTrashed()
@@ -584,9 +633,12 @@ class PointOfSale extends Component
 
                     $weight = filled($item['actual_weight'] ?? null) ? (float) $item['actual_weight'] : null;
                     $enteredQuantity = filled($item['quantity'] ?? null) ? (float) $item['quantity'] : null;
-                    $dimensionSet = $this->dimensionSetForSpecifications($product->category, $specificationData['values']);
-                    $pricingBasis = $dimensionSet !== null
-                        ? (($dimensionSet['price_unit'] ?? 'kg') === 'kg' ? 'weight' : 'unit')
+                    $dimensionSet = $this->dimensionSetForSpecifications($product->category, $specificationData['values'], (string) ($item['unit_name'] ?? ''), $product);
+                    $dimensionStockKey = $this->dimensionStockKeyForSpecifications($product->category, $specificationData['values'], (string) ($item['unit_name'] ?? ''), $product);
+                    $dimensionPrices = $this->pricesForDimensionSet($dimensionSet);
+                    $priceUnit = $this->resolveDimensionPriceUnit($dimensionSet, (string) ($item['unit_name'] ?? ''));
+                    $pricingBasis = $dimensionSet !== null && $dimensionPrices !== []
+                        ? ($priceUnit === 'kg' ? 'weight' : 'unit')
                         : ($product->pricing_method === 'weight' ? 'weight' : 'unit');
                     $quantity = $pricingBasis === 'weight' && $product->pricing_method === 'weight'
                         ? $weight
@@ -598,19 +650,36 @@ class PointOfSale extends Component
                     }
 
                     $unitPrice = (float) ($variant?->selling_price ?? $product->selling_price);
-                    if ($this->hasConfiguredDiameterPrices($product->category)) {
-                        if (! is_numeric($dimensionSet['price'] ?? null) || (float) $dimensionSet['price'] <= 0) {
-                            throw ValidationException::withMessages(['cart' => 'Harga ukuran '.$product->name.' tidak tersedia. Perbarui harga di Atribut Kategori.']);
+                    if ($this->hasConfiguredDiameterPrices($product->category, $product)) {
+                        if (! is_numeric($dimensionPrices[$priceUnit] ?? null) || (float) $dimensionPrices[$priceUnit] <= 0) {
+                            throw ValidationException::withMessages(['cart' => 'Harga '.$priceUnit.' untuk ukuran '.$product->name.' tidak tersedia. Perbarui harga di Spesifikasi.']);
                         }
 
-                        $unitPrice = (float) $dimensionSet['price'];
+                        $unitPrice = (float) $dimensionPrices[$priceUnit];
                     }
                     $stockQuantity = $product->pricing_method === 'weight' ? $weight : $enteredQuantity;
                     if ($stockQuantity === null || $stockQuantity <= 0) {
                         throw ValidationException::withMessages(['cart' => 'Jumlah stok '.$product->name.' tidak valid.']);
                     }
-                    $unitName = $dimensionSet !== null
-                        ? (string) ($dimensionSet['price_unit'] ?? 'kg')
+                    $dimensionStocks = $product->dimension_stocks ?? [];
+                    if ($dimensionStockKey !== null && ! array_key_exists($dimensionStockKey, $dimensionStocks)) {
+                        throw ValidationException::withMessages(['cart' => 'Stok varian '.$product->name.' belum diatur pada Data Barang.']);
+                    }
+                    if ($dimensionStockKey === null && ($dimensionStocks !== [] || $this->hasConfiguredStockDimensions($product->category, $product))) {
+                        throw ValidationException::withMessages(['cart' => 'Pilih varian '.$product->name.' yang stoknya sudah diatur pada Data Barang.']);
+                    }
+                    if ($dimensionStockKey !== null && array_key_exists($dimensionStockKey, $product->dimension_stocks ?? [])) {
+                        $availableDimensionStock = (float) $product->dimension_stocks[$dimensionStockKey];
+                        $alreadyRequested = (float) ($dimensionStockDemand[$product->id][$dimensionStockKey] ?? 0);
+
+                        if ($alreadyRequested + $stockQuantity > $availableDimensionStock) {
+                            throw ValidationException::withMessages(['cart' => 'Stok ukuran terpilih '.$product->name.' tidak mencukupi.']);
+                        }
+
+                        $dimensionStockDemand[$product->id][$dimensionStockKey] = $alreadyRequested + $stockQuantity;
+                    }
+                    $unitName = $dimensionSet !== null && $dimensionPrices !== []
+                        ? $priceUnit
                         : ($pricingBasis === 'weight' ? 'kg' : ($product->pricing_method === 'bar' ? 'batang' : $product->unit->abbreviation));
 
                     $normalizedCart[] = [
@@ -619,6 +688,7 @@ class PointOfSale extends Component
                         'quantity' => $quantity,
                         'actual_weight' => $weight,
                         'stock_quantity' => $stockQuantity,
+                        'stock_dimension_key' => $dimensionStockKey,
                         'pricing_basis' => $pricingBasis,
                         'unit_name' => $unitName,
                         'unit_price' => $unitPrice,
@@ -668,6 +738,20 @@ class PointOfSale extends Component
 
                     $stock->decrement('quantity', $stockQuantity);
                     $balance = (float) $stock->fresh()->quantity;
+                    $dimensionStockKey = $item['stock_dimension_key'];
+
+                    if ($dimensionStockKey !== null) {
+                        $dimensionStockProduct = Product::query()->lockForUpdate()->findOrFail($product->id);
+                        $currentDimensionStocks = $dimensionStockProduct->dimension_stocks ?? [];
+                        $currentDimensionStock = (float) ($currentDimensionStocks[$dimensionStockKey] ?? 0);
+
+                        if ($currentDimensionStock < $stockQuantity) {
+                            throw ValidationException::withMessages(['cart' => 'Stok ukuran '.$product->name.' berubah dan tidak mencukupi. Muat ulang kasir.']);
+                        }
+
+                        $currentDimensionStocks[$dimensionStockKey] = round($currentDimensionStock - $stockQuantity, 3);
+                        $dimensionStockProduct->update(['dimension_stocks' => $currentDimensionStocks]);
+                    }
                     $sale->items()->create([
                         'product_id' => $product->id,
                         'product_name' => $product->name,
@@ -731,7 +815,7 @@ class PointOfSale extends Component
     public function render(): View
     {
         $products = Product::query()
-            ->with(['unit', 'category', 'specificationValues.specification', 'inventoryLevels'])
+            ->with(['unit', 'brand', 'category', 'specificationValues.specification', 'inventoryLevels'])
             ->where('is_active', true)
             ->when($this->search, fn ($query) => $query->where(fn ($query) => $query
                 ->where('name', 'like', '%'.$this->search.'%')
@@ -757,7 +841,10 @@ class PointOfSale extends Component
             'products' => $products,
             'selectedProduct' => $selectedProduct,
             'selectedSpecifications' => $selectedSpecifications,
-            'dimensionSets' => $selectedProduct ? $this->dimensionSetsForCategory($selectedProduct->category) : [],
+            'dimensionSets' => $selectedProduct ? $this->dimensionSetsForCategory($selectedProduct->category, $selectedProduct) : [],
+            'selectedDimensionPriceOptions' => $selectedProduct
+                ? $this->dimensionPricesForSpecifications($selectedProduct->category, $this->specificationInputs, $selectedProduct)
+                : [],
             'categories' => Category::query()->where('is_active', true)->orderBy('name')->get(),
             'cartForDisplay' => $cartForDisplay,
             'cartGroups' => $cartGroups,
@@ -817,17 +904,21 @@ class PointOfSale extends Component
             $item['price_available'] = ! $hasActiveVariants || $variant !== null || ($item['specification_custom_keys'] ?? []) !== [];
             $item['unit_price'] = $item['price_available'] ? (float) ($variant?->selling_price ?? $product->selling_price) : 0;
             $dimensionSet = null;
-            if ($item['price_available'] && $this->hasConfiguredDiameterPrices($product->category)) {
-                $dimensionSet = $this->dimensionSetForSpecifications($product->category, $item['specification_values'] ?? []);
-                $dimensionPrice = $dimensionSet['price'] ?? null;
+            $dimensionPrices = [];
+            $priceUnit = (string) ($item['unit_name'] ?? '');
+            if ($item['price_available'] && $this->hasConfiguredDiameterPrices($product->category, $product)) {
+                $dimensionSet = $this->dimensionSetForSpecifications($product->category, $item['specification_values'] ?? [], $priceUnit, $product);
+                $dimensionPrices = $this->pricesForDimensionSet($dimensionSet);
+                $priceUnit = $this->resolveDimensionPriceUnit($dimensionSet, $priceUnit);
+                $dimensionPrice = $dimensionPrices[$priceUnit] ?? null;
                 $item['price_available'] = is_numeric($dimensionPrice) && (float) $dimensionPrice > 0;
                 $item['unit_price'] = $item['price_available'] ? (float) $dimensionPrice : 0;
             }
-            $item['pricing_basis'] = $dimensionSet !== null
-                ? (($dimensionSet['price_unit'] ?? 'kg') === 'kg' ? 'weight' : 'unit')
+            $item['pricing_basis'] = $dimensionSet !== null && $dimensionPrices !== []
+                ? ($priceUnit === 'kg' ? 'weight' : 'unit')
                 : ($item['pricing_basis'] ?? ($product->pricing_method === 'weight' ? 'weight' : 'unit'));
-            $item['unit_name'] = $dimensionSet !== null
-                ? (string) ($dimensionSet['price_unit'] ?? 'kg')
+            $item['unit_name'] = $dimensionSet !== null && $dimensionPrices !== []
+                ? $priceUnit
                 : ($item['pricing_basis'] === 'weight' ? 'kg' : ($product->pricing_method === 'bar' ? 'batang' : $product->unit->abbreviation));
             $amount = $item['pricing_basis'] === 'weight'
                 ? (float) ($item['actual_weight'] ?? 0)
@@ -846,7 +937,7 @@ class PointOfSale extends Component
 
     private function prepareProductForm(Product $product): void
     {
-        $this->reset(['actualWeight', 'diameter', 'shape', 'length', 'width', 'customSpecification', 'orderNotes', 'sizePresetId', 'diameterPresetId']);
+        $this->reset(['actualWeight', 'diameter', 'shape', 'length', 'width', 'height', 'customSpecification', 'orderNotes', 'sizePresetId', 'diameterPresetId', 'selectedDimensionPriceUnit']);
         $this->specificationInputs = [];
         $this->customSpecificationInputs = [];
         $this->quantity = '';
@@ -857,8 +948,8 @@ class PointOfSale extends Component
     private function resetProductForm(): void
     {
         $this->reset([
-            'productId', 'actualWeight', 'unitPrice', 'diameter', 'shape', 'length', 'width',
-            'customSpecification', 'orderNotes', 'sizePresetId',
+            'productId', 'actualWeight', 'unitPrice', 'diameter', 'shape', 'length', 'width', 'height',
+            'customSpecification', 'orderNotes', 'sizePresetId', 'selectedDimensionPriceUnit',
         ]);
         $this->specificationInputs = [];
         $this->customSpecificationInputs = [];
@@ -867,12 +958,26 @@ class PointOfSale extends Component
     }
 
     /**
-     * @return array<int, array{shape: string, length: string, width: string, diameter: string}>
+     * @return array<int, array{shape: string, length: string, width: string, height: string, diameter: string}>
      */
-    private function dimensionSetsForCategory(Category $category): array
+    private function dimensionSetsForCategory(Category $category, ?Product $product = null): array
     {
+        if ($product !== null && is_array($product->dimension_sets)) {
+            $dimensionSets = array_map(fn (array $set, int $index): array => [
+                ...$set,
+                'id' => (string) ($set['id'] ?? 'product-'.$product->id.'-'.$index),
+                'price' => ($set['type'] ?? null) === 'size' ? null : (isset($set['price']) && is_numeric($set['price']) ? (float) $set['price'] : null),
+            ], $product->dimension_sets, array_keys($product->dimension_sets));
+
+            return $this->removeBarLengthOptions($category, $dimensionSets);
+        }
+
         if (is_array($category->dimension_sets) && $category->dimension_sets !== []) {
-            $dimensionSets = array_map(fn (array $set): array => [...$set, 'price' => ($set['type'] ?? null) === 'size' ? null : (isset($set['price']) && is_numeric($set['price']) ? (float) $set['price'] : null)], $category->dimension_sets);
+            $dimensionSets = array_map(fn (array $set, int $index): array => [
+                ...$set,
+                'id' => (string) ($set['id'] ?? 'legacy-'.$index),
+                'price' => ($set['type'] ?? null) === 'size' ? null : (isset($set['price']) && is_numeric($set['price']) ? (float) $set['price'] : null),
+            ], $category->dimension_sets, array_keys($category->dimension_sets));
 
             return $this->removeBarLengthOptions($category, $dimensionSets);
         }
@@ -881,6 +986,7 @@ class PointOfSale extends Component
             'shape' => 'bentuk',
             'length' => 'panjang',
             'width' => 'lebar',
+            'height' => 'tinggi',
             'diameter' => 'diameter_besi',
         ];
         $specifications = $category->specifications->keyBy('key');
@@ -897,6 +1003,7 @@ class PointOfSale extends Component
                 $dimensionSet[$field] = (string) ($specifications->get($key)?->options[$index] ?? '');
             }
 
+            $dimensionSet['id'] = 'legacy-'.$index;
             if (collect($dimensionSet)->contains(fn (string $value): bool => filled($value))) {
                 $dimensionSet['price'] = null;
                 $dimensionSets[] = $dimensionSet;
@@ -929,22 +1036,147 @@ class PointOfSale extends Component
     /** @param array<string, string> $specifications
      * @return array<string, mixed>|null
      */
-    private function dimensionSetForSpecifications(Category $category, array $specifications): ?array
+    private function dimensionSetForSpecifications(Category $category, array $specifications, string $requestedPriceUnit = '', ?Product $product = null): ?array
     {
         $diameter = trim($specifications['diameter_besi'] ?? '');
+        $matchingSets = collect($this->dimensionSetsForCategory($category, $product))
+            ->filter(fn (array $set): bool => $diameter !== ''
+                && mb_strtolower(trim((string) ($set['diameter'] ?? ''))) === mb_strtolower($diameter));
 
-        return collect($this->dimensionSetsForCategory($category))->first(fn (array $set): bool => $diameter !== ''
-            && mb_strtolower(trim((string) ($set['diameter'] ?? ''))) === mb_strtolower($diameter));
+        if ($requestedPriceUnit !== '') {
+            $matchingSet = $matchingSets->first(fn (array $set): bool => array_key_exists($requestedPriceUnit, $this->pricesForDimensionSet($set)));
+
+            if ($matchingSet !== null) {
+                return $matchingSet;
+            }
+        }
+
+        return $matchingSets->first();
     }
 
-    private function hasConfiguredDiameterPrices(Category $category): bool
+    /** @param array<string, string> $specifications */
+    private function dimensionStockKeyForSpecifications(Category $category, array $specifications, string $requestedPriceUnit = '', ?Product $product = null): ?string
     {
-        return collect($this->dimensionSetsForCategory($category))->contains(fn (array $set): bool => filled($set['diameter'] ?? null));
+        $dimensionSets = collect($this->dimensionSetsForCategory($category, $product));
+        $hasDiameterOptions = $dimensionSets->contains(fn (array $set): bool => filled($set['diameter'] ?? null));
+
+        if ($hasDiameterOptions) {
+            $dimensionSet = $this->dimensionSetForSpecifications($category, $specifications, $requestedPriceUnit, $product);
+
+            return $dimensionSet === null ? null : $this->dimensionStockKey($dimensionSet);
+        }
+
+        $dimensionSet = $dimensionSets->first(function (array $set) use ($specifications): bool {
+            $hasSize = collect(['shape', 'length', 'width', 'height'])->contains(fn (string $field): bool => filled($set[$field] ?? null));
+
+            if (! $hasSize) {
+                return false;
+            }
+
+            foreach (['shape' => 'bentuk', 'length' => 'panjang', 'width' => 'lebar', 'height' => 'tinggi'] as $field => $key) {
+                if (mb_strtolower(trim((string) ($set[$field] ?? ''))) !== mb_strtolower(trim((string) ($specifications[$key] ?? '')))) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        return $dimensionSet === null ? null : $this->dimensionStockKey($dimensionSet);
     }
 
-    private function hasConfiguredSizeOptions(Category $category): bool
+    /** @param array<string, mixed> $dimensionSet */
+    private function dimensionStockKey(array $dimensionSet): string
     {
-        return collect($this->dimensionSetsForCategory($category))->contains(fn (array $set): bool => collect(['shape', 'length', 'width'])
+        if (filled($dimensionSet['diameter'] ?? null)) {
+            return sha1(json_encode([
+                'dimension_set_id' => (string) ($dimensionSet['id'] ?? 'legacy-'.mb_strtolower(trim((string) $dimensionSet['diameter']))),
+            ], JSON_THROW_ON_ERROR));
+        }
+
+        return sha1(json_encode(collect(['shape', 'length', 'width', 'height'])
+            ->mapWithKeys(fn (string $field): array => [$field => mb_strtolower(trim((string) ($dimensionSet[$field] ?? '')))])
+            ->all(), JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array<string, float> */
+    private function pricesForDimensionSet(?array $dimensionSet): array
+    {
+        if ($dimensionSet === null) {
+            return [];
+        }
+
+        $prices = collect($dimensionSet['prices'] ?? [])
+            ->filter(fn (mixed $price): bool => is_numeric($price) && (float) $price > 0)
+            ->map(fn (mixed $price): float => (float) $price)
+            ->all();
+
+        if ($prices === [] && is_numeric($dimensionSet['price'] ?? null) && (float) $dimensionSet['price'] > 0) {
+            $prices[(string) ($dimensionSet['price_unit'] ?? 'kg')] = (float) $dimensionSet['price'];
+        }
+
+        return $prices;
+    }
+
+    /** @param array<string, string> $specifications
+     * @return array<string, float>
+     */
+    private function dimensionPricesForSpecifications(Category $category, array $specifications, ?Product $product = null): array
+    {
+        $diameter = mb_strtolower(trim((string) ($specifications['diameter_besi'] ?? '')));
+
+        if ($diameter === '') {
+            return [];
+        }
+
+        $prices = [];
+
+        foreach ($this->dimensionSetsForCategory($category, $product) as $dimensionSet) {
+            if (mb_strtolower(trim((string) ($dimensionSet['diameter'] ?? ''))) !== $diameter) {
+                continue;
+            }
+
+            foreach ($this->pricesForDimensionSet($dimensionSet) as $priceUnit => $price) {
+                $prices[$priceUnit] ??= $price;
+            }
+        }
+
+        return $prices;
+    }
+
+    private function resolveDimensionPriceUnit(?array $dimensionSet, string $requestedPriceUnit): string
+    {
+        $prices = $this->pricesForDimensionSet($dimensionSet);
+
+        if (array_key_exists($requestedPriceUnit, $prices)) {
+            return $requestedPriceUnit;
+        }
+
+        return (string) ($dimensionSet['price_unit'] ?? array_key_first($prices) ?? 'kg');
+    }
+
+    private function setDefaultDimensionPriceUnit(Product $product): void
+    {
+        $prices = $this->dimensionPricesForSpecifications($product->category, $this->specificationInputs, $product);
+        $this->selectedDimensionPriceUnit = array_key_exists($this->selectedDimensionPriceUnit, $prices)
+            ? $this->selectedDimensionPriceUnit
+            : (string) (array_key_first($prices) ?? '');
+    }
+
+    private function hasConfiguredDiameterPrices(Category $category, ?Product $product = null): bool
+    {
+        return collect($this->dimensionSetsForCategory($category, $product))->contains(fn (array $set): bool => filled($set['diameter'] ?? null));
+    }
+
+    private function hasConfiguredStockDimensions(Category $category, ?Product $product = null): bool
+    {
+        return collect($this->dimensionSetsForCategory($category, $product))->contains(fn (array $set): bool => filled($set['diameter'] ?? null)
+            || collect(['shape', 'length', 'width', 'height'])->contains(fn (string $field): bool => filled($set[$field] ?? null)));
+    }
+
+    private function hasConfiguredSizeOptions(Category $category, ?Product $product = null): bool
+    {
+        return collect($this->dimensionSetsForCategory($category, $product))->contains(fn (array $set): bool => collect(['shape', 'length', 'width', 'height'])
             ->contains(fn (string $field): bool => filled($set[$field] ?? null)));
     }
 
@@ -969,7 +1201,7 @@ class PointOfSale extends Component
                 : trim($selected);
 
             if ($value === '') {
-                if (($specification->is_required && ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true)) || in_array($specification->key, $forcedCustomKeys, true)) {
+                if (($specification->is_required && ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'tinggi', 'diameter_besi'], true)) || in_array($specification->key, $forcedCustomKeys, true)) {
                     throw ValidationException::withMessages(['specificationInputs.'.$specification->key => 'Pilih atau isi '.$specification->name.'.']);
                 }
 

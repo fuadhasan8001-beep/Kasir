@@ -62,6 +62,7 @@
                 @forelse ($products as $product)
                     @php
                         $stock = (float) ($product->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0);
+                        $stockUnit = $product->pricing_method === 'weight' ? 'kg' : ($product->pricing_method === 'bar' ? 'batang' : $product->unit->abbreviation);
                     @endphp
                     <button class="pos-product-card {{ $productId === $product->id ? 'selected' : '' }} {{ $stock <= 0 ? 'out-of-stock' : '' }}" type="button" wire:key="pos-product-{{ $product->id }}" wire:click="addProduct({{ $product->id }})" aria-label="{{ $stock <= 0 ? 'Lihat detail produk, stok habis: ' : 'Lihat detail produk: ' }}{{ $product->name }}">
                         <span class="pos-product-photo-wrap">
@@ -69,7 +70,7 @@
                             @if($stock <= 0)<span class="pos-stock-badge stock-empty">Stok habis</span>@endif
                         </span>
                         <span class="pos-product-card-body">
-                            <span class="pos-product-copy"><strong>{{ $product->name }}</strong><small>{{ $product->pricing_method === 'weight' ? 'per kg' : ($product->pricing_method === 'bar' ? 'per batang' : 'per '.$product->unit->abbreviation) }}</small></span>
+                            <span class="pos-product-copy"><strong>{{ $product->name }}</strong>@if($product->brand)<small>{{ $product->brand->name }}</small>@endif<small>Stok: @quantity($stock) {{ $stockUnit }}</small><small>{{ $product->pricing_method === 'weight' ? 'per kg' : ($product->pricing_method === 'bar' ? 'per batang' : 'per '.$product->unit->abbreviation) }}</small></span>
                         </span>
                     </button>
                 @empty
@@ -85,7 +86,7 @@
             $specificationsComplete = true;
             $selectedSpecificationValues = [];
             foreach ($selectedSpecifications as $specification) {
-                $isOptionalDimension = in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true);
+                $isOptionalDimension = in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'tinggi', 'diameter_besi'], true);
                 $selection = $specificationInputs[$specification->key] ?? '';
                 $isCustomSelection = $selection === '__custom__';
                 $specificationValue = $isCustomSelection
@@ -108,15 +109,22 @@
                     && collect($selectedSpecificationValues)->only(array_keys($variantSpecifications))->sortKeys()->all() === $variantSpecifications;
             });
             $hasActiveVariants = $selectedProduct->variants->contains(fn ($variant) => $variant->is_active);
+            $hasSelectedVariant = ctype_digit($sizePresetId) && $selectedProduct->variants->contains(fn ($variant) => $variant->is_active && (string) $variant->id === $sizePresetId);
             $hasIncompleteCustomSelection = collect($selectedProduct->category->specifications)->contains(fn ($specification) => ($specificationInputs[$specification->key] ?? '') === '__custom__' && blank($customSpecificationInputs[$specification->key] ?? ''));
             $selectedUnitPrice = $matchedVariant ? (float) $matchedVariant->selling_price : (float) $selectedProduct->selling_price;
             $usesDimensionPrices = collect($dimensionSets)->contains(fn ($set) => filled($set['diameter'] ?? null));
-            $hasConfiguredSizeOptions = collect($dimensionSets)->contains(fn ($set) => filled($set['shape'] ?? null) || filled($set['length'] ?? null) || filled($set['width'] ?? null));
+            $hasConfiguredSizeOptions = collect($dimensionSets)->contains(fn ($set) => filled($set['shape'] ?? null) || filled($set['length'] ?? null) || filled($set['width'] ?? null) || filled($set['height'] ?? null));
             $selectedDiameter = trim($selectedSpecificationValues['diameter_besi'] ?? '');
-            $selectedDimensionSet = collect($dimensionSets)->first(fn ($set) => $selectedDiameter !== ''
+            $matchingDiameterSets = collect($dimensionSets)->filter(fn ($set) => $selectedDiameter !== ''
                 && mb_strtolower(trim((string) ($set['diameter'] ?? ''))) === mb_strtolower($selectedDiameter));
-            $dimensionPriceAvailable = is_numeric($selectedDimensionSet['price'] ?? null) && (float) $selectedDimensionSet['price'] > 0;
-            $selectedPriceUnit = $selectedDimensionSet['price_unit'] ?? ($selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation));
+            $selectedDimensionSet = $matchingDiameterSets->first(fn ($set) => array_key_exists($selectedDimensionPriceUnit, $set['prices'] ?? []))
+                ?? $matchingDiameterSets->first();
+            $dimensionPrices = $selectedDimensionPriceOptions;
+            $selectedPriceUnit = array_key_exists($selectedDimensionPriceUnit, $dimensionPrices)
+                ? $selectedDimensionPriceUnit
+                : ($selectedDimensionSet['price_unit'] ?? array_key_first($dimensionPrices) ?? ($selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation)));
+            $selectedDimensionPrice = $dimensionPrices[$selectedPriceUnit] ?? null;
+            $dimensionPriceAvailable = is_numeric($selectedDimensionPrice) && (float) $selectedDimensionPrice > 0;
             $selectedPricingBasis = $usesDimensionPrices && $selectedDimensionSet !== null
                 ? ($selectedPriceUnit === 'kg' ? 'weight' : 'unit')
                 : ($selectedProduct->pricing_method === 'weight' ? 'weight' : 'unit');
@@ -124,14 +132,14 @@
             $requiresQuantity = $selectedStockBasis === 'unit' || $selectedPricingBasis === 'unit';
             $requiresWeight = $selectedStockBasis === 'weight' || $selectedPricingBasis === 'weight';
             if ($usesDimensionPrices) {
-                $selectedUnitPrice = $dimensionPriceAvailable ? (float) $selectedDimensionSet['price'] : 0;
+                $selectedUnitPrice = $dimensionPriceAvailable ? (float) $selectedDimensionPrice : 0;
             }
             $amountForTotal = $selectedPricingBasis === 'weight' ? (float) ($actualWeight ?: 0) : (float) ($quantity ?: 0);
             $stockAmount = $selectedStockBasis === 'weight' ? (float) ($actualWeight ?: 0) : (float) ($quantity ?: 0);
             $canShowPrice = $specificationsComplete
                 && $amountForTotal > 0
                 && $stockAmount > 0
-                && (! $hasConfiguredSizeOptions || str_starts_with($sizePresetId, 'dimension:') || $sizePresetId === '__custom__')
+                && (! $hasConfiguredSizeOptions || str_starts_with($sizePresetId, 'dimension:') || $sizePresetId === '__custom__' || $hasSelectedVariant)
                 && (! $hasActiveVariants || $matchedVariant !== null || $hasCustomSpecification)
                 && (! $usesDimensionPrices || $dimensionPriceAvailable)
                 && ! $hasIncompleteCustomSelection;
@@ -145,7 +153,7 @@
                 </div>
                 <div class="pos-selected-product">
                     <img src="{{ $selectedProduct->image_path ? asset('storage/'.$selectedProduct->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="Foto {{ $selectedProduct->name }}" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'">
-                    <div><strong>{{ $selectedProduct->name }}</strong><small>{{ $selectedProduct->sku }} · {{ $selectedProduct->category->name }}</small>@if($selectedProduct->brand)<small>{{ $selectedProduct->brand->name }}</small>@endif@if($selectedProduct->description)<small>{{ $selectedProduct->description }}</small>@endif<small>Harga mengikuti ukuran yang dipilih di Atribut Kategori.</small><small>Stok: @quantity($selectedStock) {{ $selectedProduct->pricing_method === 'weight' ? 'kg' : $selectedProduct->unit->abbreviation }}</small></div>
+                    <div><strong>{{ $selectedProduct->name }}</strong><small>{{ $selectedProduct->sku }} · {{ $selectedProduct->category->name }}</small>@if($selectedProduct->brand)<small>{{ $selectedProduct->brand->name }}</small>@endif@if($selectedProduct->description)<small>{{ $selectedProduct->description }}</small>@endif<small>Harga mengikuti ukuran yang dipilih di Atribut Kategori.</small><small>Stok: @quantity($selectedStock) {{ $selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation) }}</small></div>
                 </div>
                 @if($selectedStock <= 0)<p class="catalog-error">Stok barang ini habis. Detail tetap bisa dilihat, tetapi barang tidak dapat ditambahkan ke transaksi.</p>@endif
                 <form class="catalog-form pos-item-form" wire:submit="orderNow">
@@ -153,17 +161,46 @@
                         <section class="pos-size-picker" aria-labelledby="pos-size-picker-title">
                             <div class="pos-size-picker-heading"><strong id="pos-size-picker-title">Pilih ukuran atau spesifikasi barang</strong><small>Daftar dari kategori {{ $selectedProduct->category->name }}</small></div>
                             <div class="pos-input-grid">
-                                @if($dimensionSets !== [])
+                                @if($dimensionSets !== [] || $hasActiveVariants)
                                     <div class="pos-spec-option-group pos-size-preset-group">
+                                        @if($hasActiveVariants)
+                                            <span class="pos-spec-option-label">Pilih spesifikasi tersimpan</span>
+                                            <div class="pos-variant-picker" role="group" aria-label="Pilihan spesifikasi tersimpan">
+                                                <div class="pos-variant-picker-heading"><span>Ukuran / spesifikasi</span><span>Diameter besi</span><span>Stok</span><span>Harga jual</span></div>
+                                                @foreach($selectedProduct->variants->where('is_active', true) as $variant)
+                                                    @php
+                                                        $variantSpecifications = $variant->specifications ?? [];
+                                                        $variantSize = collect($variantSpecifications)
+                                                            ->reject(fn ($value, $key) => $key === 'diameter_besi')
+                                                            ->map(fn ($value, $key) => ($selectedProduct->category->specifications->firstWhere('key', $key)?->name ?? ucfirst($key)).': '.$value)
+                                                            ->implode(' · ');
+                                                        $variantDiameter = $variantSpecifications['diameter_besi'] ?? '—';
+                                                        $variantDimensionSet = collect($dimensionSets)->first(fn ($set) => filled($variantDiameter) && filled($set['diameter'] ?? null) && mb_strtolower(trim($set['diameter'])) === mb_strtolower(trim((string) $variantDiameter)));
+                                                        $variantPrices = collect($variantDimensionSet['prices'] ?? [])->filter(fn ($price) => is_numeric($price) && (float) $price > 0)->all();
+                                                        if ($variantPrices === [] && is_numeric($variantDimensionSet['price'] ?? null) && (float) $variantDimensionSet['price'] > 0) {
+                                                            $variantPrices[$variantDimensionSet['price_unit'] ?? 'kg'] = (float) $variantDimensionSet['price'];
+                                                        }
+                                                        if ($variantPrices === []) {
+                                                            $variantPrices[$selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation)] = $variant->selling_price;
+                                                        }
+                                                    @endphp
+                                                    <button type="button" wire:key="pos-product-variant-{{ $variant->id }}" class="pos-variant-option {{ $sizePresetId === (string) $variant->id ? 'active' : '' }}" wire:click="selectSizePreset('{{ $variant->id }}')" aria-pressed="{{ $sizePresetId === (string) $variant->id ? 'true' : 'false' }}">
+                                                        <span>{{ filled($variantSize) ? $variantSize : '—' }}</span><span>{{ $variantDiameter }}</span><span>@quantity($selectedStock) {{ $selectedProduct->pricing_method === 'weight' ? 'kg' : ($selectedProduct->pricing_method === 'bar' ? 'batang' : $selectedProduct->unit->abbreviation) }}</span><span>@foreach($variantPrices as $unit => $price)@rupiah($price)/{{ $unit }}@if(!$loop->last)<br>@endif @endforeach</span>
+                                                    </button>
+                                                @endforeach
+                                            </div>
+                                            <div class="pos-spec-options"><button type="button" class="pos-spec-option pos-custom-size-preset {{ $sizePresetId === '__custom__' ? 'active' : '' }}" wire:click="selectSizePreset('__custom__')">Custom</button></div>
+                                        @else
                                         <span class="pos-spec-option-label">Ukuran</span>
                                         <div class="pos-spec-options" role="group" aria-label="Pilihan ukuran barang">
                                             @foreach($dimensionSets as $optionIndex => $dimensionSet)
-                                                @if(filled($dimensionSet['shape'] ?? null) || filled($dimensionSet['length'] ?? null) || filled($dimensionSet['width'] ?? null))
+                                                @if(filled($dimensionSet['shape'] ?? null) || filled($dimensionSet['length'] ?? null) || filled($dimensionSet['width'] ?? null) || filled($dimensionSet['height'] ?? null))
                                                 @php
                                                     $dimensionLabel = collect([
                                                         filled($dimensionSet['shape'] ?? '') ? $dimensionSet['shape'] : null,
                                                         filled($dimensionSet['length'] ?? '') ? 'P '.$dimensionSet['length'] : null,
                                                         filled($dimensionSet['width'] ?? '') ? 'L '.$dimensionSet['width'] : null,
+                                                        filled($dimensionSet['height'] ?? '') ? 'T '.$dimensionSet['height'] : null,
                                                     ])->filter()->implode(', ');
                                                 @endphp
                                                 <button type="button" wire:key="pos-size-preset-{{ $optionIndex }}" class="pos-spec-option pos-size-preset {{ $sizePresetId === 'dimension:'.$optionIndex ? 'active' : '' }}" wire:click="selectSizePreset('dimension:{{ $optionIndex }}')" aria-label="Pilih ukuran {{ $optionIndex + 1 }}: {{ $dimensionLabel }}">{{ $dimensionLabel }}</button>
@@ -171,22 +208,32 @@
                                             @endforeach
                                             <button type="button" class="pos-spec-option pos-size-preset pos-custom-size-preset {{ $sizePresetId === '__custom__' ? 'active' : '' }}" wire:click="selectSizePreset('__custom__')">Custom</button>
                                         </div>
+                                        @endif
                                         @if(collect($dimensionSets)->contains(fn ($set) => filled($set['diameter'] ?? null)))
-                                            <span class="pos-spec-option-label mt-3">Diameter besi · harga per satuan</span>
+                                            @if(!$hasActiveVariants)<span class="pos-spec-option-label mt-3">Diameter besi · harga per satuan</span>
                                             <div class="pos-spec-options" role="group" aria-label="Pilihan diameter besi">
                                                 @php($listedDiameters = [])
                                                 @foreach($dimensionSets as $diameterIndex => $diameterSet)
                                                     @if(filled($diameterSet['diameter'] ?? null) && !in_array(mb_strtolower($diameterSet['diameter']), $listedDiameters, true))
                                                         @php($listedDiameters[] = mb_strtolower($diameterSet['diameter']))
-                                                        <button type="button" wire:key="pos-diameter-preset-{{ $diameterIndex }}" class="pos-spec-option {{ $diameterPresetId === 'diameter:'.$diameterIndex ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')" aria-label="Pilih diameter {{ $diameterSet['diameter'] }} dengan harga @rupiah($diameterSet['price'] ?? 0) per {{ $diameterSet['price_unit'] ?? 'kg' }}">{{ $diameterSet['diameter'] }} · @rupiah($diameterSet['price'] ?? 0)/{{ $diameterSet['price_unit'] ?? 'kg' }}</button>
+                                                        <button type="button" wire:key="pos-diameter-preset-{{ $diameterIndex }}" class="pos-spec-option {{ $diameterPresetId === 'diameter:'.$diameterIndex ? 'active' : '' }}" wire:click="selectDiameterPreset('diameter:{{ $diameterIndex }}')" aria-label="Pilih diameter {{ $diameterSet['diameter'] }}">{{ $diameterSet['diameter'] }}</button>
                                                     @endif
+                                                @endforeach
+                                            </div>
+                                            @endif
+                                        @endif
+                                        @if($selectedDimensionSet && $dimensionPrices !== [])
+                                            <span class="pos-spec-option-label mt-3">Pilih harga per satuan</span>
+                                            <div class="pos-spec-options" role="group" aria-label="Pilihan harga per satuan">
+                                                @foreach($dimensionPrices as $priceUnit => $price)
+                                                    <button type="button" wire:key="pos-price-unit-{{ Illuminate\Support\Str::slug($priceUnit) }}" class="pos-spec-option {{ $selectedPriceUnit === $priceUnit ? 'active' : '' }}" wire:click="selectDimensionPriceUnit(@js($priceUnit))">@rupiah($price) / {{ $priceUnit }}</button>
                                                 @endforeach
                                             </div>
                                         @endif
                                         @error('sizePresetId')<small>{{ $message }}</small>@enderror
                                         @if($sizePresetId === '__custom__')
                                             <div class="pos-custom-size-fields">
-                                                @foreach($selectedSpecifications->whereIn('key', ['bentuk', 'panjang', 'lebar', 'diameter_besi']) as $dimensionSpecification)
+                                                @foreach($selectedSpecifications->filter(fn ($specification) => ($hasActiveVariants || in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'tinggi', 'diameter_besi'], true)) && ($specificationInputs[$specification->key] ?? '') === '__custom__') as $dimensionSpecification)
                                                     <label>{{ $dimensionSpecification->name }}@if($dimensionSpecification->measurement_unit) ({{ $dimensionSpecification->measurement_unit }})@endif<input type="{{ in_array($dimensionSpecification->data_type, ['number', 'integer'], true) ? 'number' : 'text' }}" @if($dimensionSpecification->data_type === 'number')step="any"@elseif($dimensionSpecification->data_type === 'integer')step="1"@endif wire:model.live.debounce.250ms="customSpecificationInputs.{{ $dimensionSpecification->key }}" maxlength="500" placeholder="Masukkan {{ strtolower($dimensionSpecification->name) }} custom">@error('specificationInputs.'.$dimensionSpecification->key)<small>{{ $message }}</small>@enderror</label>
                                                 @endforeach
                                             </div>
@@ -194,11 +241,14 @@
                                     </div>
                                 @endif
                                 @foreach($selectedSpecifications as $specification)
-                                    @if($dimensionSets !== [] && in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true))
+                                    @if($hasActiveVariants)
+                                        @continue
+                                    @endif
+                                    @if($dimensionSets !== [] && in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'tinggi', 'diameter_besi'], true))
                                         @continue
                                     @endif
                                     @php($specificationSelection = $specificationInputs[$specification->key] ?? '')
-                                    <div class="pos-spec-option-group" wire:key="pos-spec-{{ $specification->id }}"><span class="pos-spec-option-label">{{ $specification->name }}@if($specification->measurement_unit) ({{ $specification->measurement_unit }})@endif @if($specification->is_required && ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'diameter_besi'], true))<span aria-hidden="true">*</span>@endif</span>
+                                    <div class="pos-spec-option-group" wire:key="pos-spec-{{ $specification->id }}"><span class="pos-spec-option-label">{{ $specification->name }}@if($specification->measurement_unit) ({{ $specification->measurement_unit }})@endif @if($specification->is_required && ! in_array($specification->key, ['bentuk', 'panjang', 'lebar', 'tinggi', 'diameter_besi'], true))<span aria-hidden="true">*</span>@endif</span>
                                         @if(filled($specification->options))
                                             <div class="pos-spec-options" role="group" aria-label="{{ $specification->name }}">
                                                 @foreach($specification->options as $optionIndex => $option)

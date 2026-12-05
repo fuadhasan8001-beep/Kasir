@@ -177,7 +177,7 @@
                     Data Barang
                 </a>
                 <div class="sidebar-subnav" aria-label="Pengaturan data barang">
-                    <a class="{{ request()->routeIs('categories.*') ? 'active' : '' }}" href="{{ route('categories.index') }}">Kategori</a>
+                    <a class="{{ request()->routeIs('categories.*') ? 'active' : '' }}" href="{{ route('categories.index') }}">Spesifikasi</a>
                 </div>
                 <a class="nav-item {{ request()->routeIs('inventory.*') ? 'active' : '' }}" href="{{ route('inventory.index') }}">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7h15m0 0-3-3m3 3-3 3M20 17H5m0 0 3 3m-3-3 3-3"/></svg>
@@ -209,7 +209,9 @@
             <header class="desktop-topbar">
                 <div>
                     <p class="desktop-topbar-kicker">RUANG OPERASIONAL</p>
-                    <h1>@yield('page-title', 'Kasir')</h1>
+                    @if(trim($__env->yieldContent('page-title', 'Kasir')) !== '')
+                        <h1>@yield('page-title', 'Kasir')</h1>
+                    @endif
                 </div>
                 <div class="desktop-topbar-meta">
                     <span class="system-status"><span class="status-dot"></span> Sistem siap</span>

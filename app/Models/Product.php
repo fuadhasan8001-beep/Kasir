@@ -17,7 +17,7 @@ class Product extends Model
 
     protected $fillable = [
         'sku', 'barcode', 'name', 'category_id', 'brand_id', 'unit_id', 'product_type',
-        'pricing_method', 'description', 'image_path', 'purchase_price', 'selling_price', 'minimum_stock', 'is_active',
+        'pricing_method', 'description', 'image_path', 'purchase_price', 'selling_price', 'minimum_stock', 'dimension_stocks', 'dimension_sets', 'is_active',
     ];
 
     protected function casts(): array
@@ -26,6 +26,8 @@ class Product extends Model
             'purchase_price' => 'decimal:2',
             'selling_price' => 'decimal:2',
             'minimum_stock' => 'decimal:3',
+            'dimension_stocks' => 'array',
+            'dimension_sets' => 'array',
             'is_active' => 'boolean',
         ];
     }
