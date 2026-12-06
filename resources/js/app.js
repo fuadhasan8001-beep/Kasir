@@ -3,6 +3,12 @@
 let purchaseAudioContext;
 let purchaseToastTimer;
 
+const recentPurchaseToast = document.getElementById('purchase-success-toast');
+
+if (recentPurchaseToast?.classList.contains('is-visible')) {
+    schedulePurchaseToastDismiss(recentPurchaseToast);
+}
+
 document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-purchase-submit]')) {
         return;
@@ -19,7 +25,7 @@ document.addEventListener('click', (event) => {
 }, true);
 
 window.addEventListener('purchase-added', (event) => {
-    showPurchaseToast(event.detail.message || 'Barang berhasil ditambahkan ke keranjang.', 'added');
+    showPurchaseToast(event.detail.message || 'Pesanan berhasil ditambahkan ke keranjang.', 'added');
 });
 
 window.addEventListener('purchase-completed', (event) => {
@@ -33,20 +39,25 @@ function showPurchaseToast(messageText, type) {
 
     if (toast && message) {
         message.textContent = messageText;
+        toast.classList.toggle('is-added', type === 'added');
         toast.classList.toggle('is-completed', type === 'completed');
         if (title) {
-            title.textContent = type === 'completed' ? 'Pesanan berhasil!' : 'Barang masuk keranjang!';
+            title.textContent = type === 'completed' ? 'Transaksi berhasil!' : 'Pesanan berhasil!';
         }
         toast.classList.add('is-visible');
         toast.setAttribute('aria-hidden', 'false');
-        window.clearTimeout(purchaseToastTimer);
-        purchaseToastTimer = window.setTimeout(() => {
-            toast.classList.remove('is-visible');
-            toast.setAttribute('aria-hidden', 'true');
-        }, 4200);
+        schedulePurchaseToastDismiss(toast);
     }
 
     playPurchaseChime();
+}
+
+function schedulePurchaseToastDismiss(toast) {
+    window.clearTimeout(purchaseToastTimer);
+    purchaseToastTimer = window.setTimeout(() => {
+        toast.classList.remove('is-visible');
+        toast.setAttribute('aria-hidden', 'true');
+    }, 7000);
 }
 
 document.addEventListener('click', (event) => {

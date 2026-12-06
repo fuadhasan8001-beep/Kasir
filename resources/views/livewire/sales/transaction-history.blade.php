@@ -7,7 +7,7 @@
     </div>
     <div class="table-scroll"><table class="catalog-table"><thead><tr><th>Invoice / waktu</th><th>Pelanggan</th><th>Admin</th><th>Produk</th><th>Total / status</th><th></th></tr></thead><tbody>
         @forelse($sales as $sale)
-            <tr wire:key="sale-{{ $sale->id }}"><td><strong>{{ $sale->invoice_number }}</strong><small class="table-subtext">{{ $sale->created_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</small></td><td>{{ $sale->customer_name ?: '—' }}</td><td>{{ $sale->user->name }}</td><td>{{ $sale->items->count() }} jenis barang</td><td>@rupiah($sale->total)<small class="table-subtext">{{ $sale->payment_status === 'paid' ? 'Lunas · tunai' : 'Belum lunas' }}</small></td><td><button class="button-secondary button-small" type="button" wire:click="toggleDetails({{ $sale->id }})">{{ $expandedSaleId === $sale->id ? 'Tutup' : 'Detail' }}</button></td></tr>
+            <tr wire:key="sale-{{ $sale->id }}"><td><strong>{{ $sale->invoice_number }}</strong><small class="table-subtext">{{ $sale->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('l, d F Y · H:i') }}</small></td><td>{{ $sale->customer_name ?: '—' }}</td><td>{{ $sale->user->name }}</td><td>{{ $sale->items->count() }} jenis barang</td><td>@rupiah($sale->total)<small class="table-subtext">{{ $sale->payment_status === 'paid' ? 'Lunas · tunai' : 'Belum lunas' }}</small></td><td><button class="button-secondary button-small" type="button" wire:click="toggleDetails({{ $sale->id }})">{{ $expandedSaleId === $sale->id ? 'Tutup' : 'Detail' }}</button></td></tr>
             @if($expandedSaleId === $sale->id)
                 <tr wire:key="sale-detail-{{ $sale->id }}">
                     <td colspan="6">
@@ -25,7 +25,7 @@
 
                                 <div class="sale-receipt-meta">
                                     <div><small>No. invoice</small><strong>{{ $sale->invoice_number }}</strong></div>
-                                    <div><small>Tanggal dan waktu</small><strong>{{ $sale->created_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</strong></div>
+                                    <div><small>Hari, tanggal dan waktu</small><strong>{{ $sale->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('l, d F Y · H:i') }}</strong></div>
                                     <div><small>Pelanggan</small><strong>{{ $sale->customer_name ?: 'Umum' }}</strong></div>
                                     <div><small>Kasir</small><strong>{{ $sale->user->name }}</strong></div>
                                 </div>
@@ -39,14 +39,13 @@
                                                 @if($item->specifications)<small>{{ collect($item->specifications)->map(fn ($value, $key) => $key.': '.$value)->implode(' · ') }}</small>@endif
                                                 @if($item->notes)<small>Catatan: {{ $item->notes }}</small>@endif
                                             </div>
-                                            <span class="sale-line-quantity">@if($item->pricing_basis === 'weight')@quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif</span>
+                                            <span class="sale-line-quantity">@if($item->pricing_basis === 'weight')@quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif · @rupiah($item->unit_price) / {{ $item->unit_name }}</span>
                                             <strong class="sale-line-total">@rupiah($item->line_total)</strong>
                                         </article>
                                     @endforeach
                                 </div>
 
                                 <div class="sale-receipt-summary">
-                                    <div><span>Berat total</span><strong>@quantity((float) $sale->items->sum('actual_weight')) kg</strong></div>
                                     <div><span>Subtotal</span><strong>@rupiah($sale->subtotal)</strong></div>
                                     <div><span>Diskon</span><strong>@rupiah($sale->discount)</strong></div>
                                     <div class="sale-receipt-grand-total"><span>Total pembayaran</span><strong>@rupiah($sale->total)</strong></div>
@@ -62,19 +61,20 @@
                                 <h2>Gunawan Jaya Steel</h2>
                                 <p>BUKTI TRANSAKSI</p>
                                 <div><span>No. invoice</span><b>{{ $sale->invoice_number }}</b></div>
-                                <div><span>Waktu</span><b>{{ $sale->created_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</b></div>
+                                <div><span>Waktu</span><b>{{ $sale->created_at->timezone('Asia/Jakarta')->locale('id')->translatedFormat('l, d F Y · H:i') }}</b></div>
                                 <div><span>Pelanggan</span><b>{{ $sale->customer_name ?: 'Umum' }}</b></div>
+                                <div><span>Kasir</span><b>{{ $sale->user->name }}</b></div>
+                                <div><span>Pembayaran</span><b>{{ $sale->payment_method === 'cash' ? 'Tunai' : $sale->payment_method }}</b></div>
                                 <hr>
                                 @foreach($sale->items as $item)
                                     <div class="receipt-print-item">
-                                        <span><strong>{{ $item->product_name }}</strong><br>@if($item->pricing_basis === 'weight')Berat @quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif</span>
+                                        <span><strong>{{ $item->product_name }}</strong><br>@if($item->pricing_basis === 'weight')Berat @quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif × @rupiah($item->unit_price)</span>
                                         <b>@rupiah($item->line_total)</b>
                                     </div>
                                     @if($item->specifications)<p class="receipt-print-note">{{ collect($item->specifications)->map(fn ($value, $key) => $key.': '.$value)->implode(' · ') }}</p>@endif
                                     @if($item->notes)<p class="receipt-print-note">Catatan: {{ $item->notes }}</p>@endif
                                 @endforeach
                                 <hr>
-                                <div><span>Berat total</span><b>@quantity((float) $sale->items->sum('actual_weight')) kg</b></div>
                                 <div><span>Subtotal</span><b>@rupiah($sale->subtotal)</b></div>
                                 <div><span>Diskon</span><b>@rupiah($sale->discount)</b></div>
                                 <div><strong>Total</strong><strong>@rupiah($sale->total)</strong></div>

@@ -1,89 +1,87 @@
-<div class="products-livewire">
-    @if (session('status'))<div class="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-800">{{ session('status') }}</div>@endif
-    @if ($lowStockCount > 0)
-        <div class="alert alert-danger" role="status"><strong>Perhatian:</strong> {{ $lowStockCount }} barang memiliki stok yang sudah mencapai atau di bawah batas minimum. Lihat status merah pada daftar barang.</div>
-    @endif
-    <div class="catalog-panel product-directory-panel">
-        <div class="product-directory-heading">
-            <div><h2>Katalog barang</h2><p>Data barang, satuan, harga, dan spesifikasi per kategori.</p></div>
-            <button class="button-primary product-add-button" wire:click="create" type="button"><span aria-hidden="true">+</span> Barang baru</button>
-        </div>
-        <div class="product-directory-filters">
-            <input class="catalog-input" wire:model.live.debounce.300ms="search" type="search" placeholder="Cari nama atau kode barang...">
-            <select class="catalog-input" wire:model.live="categoryFilter"><option value="">Semua kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select>
-        </div>
-        <div class="product-table-wrap"><table class="catalog-table"><thead><tr><th>Barang</th><th>Kategori</th><th>Harga</th><th>Satuan</th><th>Stok</th><th>Status</th><th class="text-right">Tindakan</th></tr></thead><tbody>
-            @forelse ($products as $product)
-                <tr wire:key="product-{{ $product->id }}">
-                    <td><div class="flex items-start gap-3"><img class="product-thumb" src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="Foto {{ $product->name }}" loading="lazy" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'"><div><div class="font-medium text-neutral-900">{{ $product->name }}</div><div class="mt-1 text-xs text-neutral-500">{{ $product->sku }}</div>@if($product->brand)<div class="mt-1 text-xs text-neutral-500">{{ $product->brand->name }}</div>@endif
-                    </div></div></td>
-                    <td>{{ $product->category->name }}</td>
-                    @php($diameterPrices = collect($product->category->dimension_sets ?? [])->filter(fn (array $set): bool => filled($set['diameter'] ?? null)))
-                    <td>
-                        @if($diameterPrices->isNotEmpty())
-                            <div class="space-y-1">
-                                @foreach($diameterPrices as $diameterPrice)
-                                    @php($prices = collect($diameterPrice['prices'] ?? []))
-                                    @if($prices->isEmpty() && is_numeric($diameterPrice['price'] ?? null) && (float) $diameterPrice['price'] > 0)
-                                        @php($prices = collect([$diameterPrice['price_unit'] ?? 'kg' => $diameterPrice['price']]))
-                                    @endif
-                                    <div><strong>{{ $diameterPrice['diameter'] }}</strong>@foreach($prices as $priceUnit => $price)<small class="block">@rupiah($price)/{{ $priceUnit }}</small>@endforeach</div>
-                                @endforeach
-                            </div>
-                        @elseif($product->category->dimension_sets)
-                            Mengikuti harga ukuran
-                        @else
-                            Atur di Atribut Kategori
-                        @endif
-                    </td>
-                    <td>{{ $product->unit->name }} <span class="text-xs text-neutral-500">({{ $product->unit->abbreviation }})</span></td>
-                    @php($stock = (float) ($product->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0))
-                    <td>@quantity($stock) {{ $product->pricing_method === 'weight' ? 'kg' : $product->unit->abbreviation }}</td>
-                    <td><span class="catalog-status {{ ! $product->is_active || $stock <= 0 || $stock <= (float) $product->minimum_stock ? 'catalog-status-off' : 'catalog-status-on' }}">{{ ! $product->is_active ? 'Nonaktif' : ($stock <= 0 ? 'Habis' : ($stock <= (float) $product->minimum_stock ? 'Stok menipis' : 'Tersedia')) }}</span></td>
-                    <td><div class="flex justify-end gap-2"><button class="button-secondary button-small" wire:click="viewDetails({{ $product->id }})" type="button">Detail</button><button class="button-secondary button-small" wire:click="edit({{ $product->id }})" type="button">Ubah</button><button class="button-danger button-small" wire:click="delete({{ $product->id }})" wire:confirm="Hapus barang {{ $product->name }} secara permanen?" type="button">Hapus</button></div></td>
-                </tr>
-            @empty
-                <tr><td colspan="7" class="py-10 text-center text-neutral-500">Tidak ada barang yang cocok dengan pencarian.</td></tr>
-            @endforelse
-        </tbody></table></div>
-        <div class="mt-4">{{ $products->links() }}</div>
-    </div>
+<div class="products-livewire rebuilt-catalog">
+    @if (session('status'))<div class="catalog-notice">{{ session('status') }}</div>@endif
 
-    @if ($showForm)
-        <div class="catalog-modal-backdrop">
-            <section class="catalog-modal" role="dialog" aria-modal="true" aria-labelledby="product-form-title">
-                <div class="catalog-panel-heading"><div><h2 id="product-form-title">{{ $editingProductId ? 'Ubah barang' : 'Tambah barang' }}</h2><p>Stok mengikuti satuan jual produk; setiap penyesuaian akan masuk ke riwayat inventaris.</p></div><button class="button-secondary button-small" wire:click="cancel" type="button">Tutup</button></div>
-                <form wire:submit="save" class="catalog-form product-form-single-column mt-5">
-                    <div class="grid grid-cols-1 gap-4">
-                        <label>Kode barang (otomatis)<input wire:model="sku" type="text" readonly><small>Kode dibuat otomatis dan tidak perlu diisi.</small></label>
-                        <label>Nama barang<input wire:model="name" type="text" maxlength="180" placeholder="Nama produk">@error('name')<small>{{ $message }}</small>@enderror</label>
-                        <label>Merek<input wire:model="brandName" type="text" maxlength="120" placeholder="Merek (opsional)">@error('brandName')<small>{{ $message }}</small>@enderror</label>
-                        <label>Kategori<select wire:model.live="categoryId"><option value="">Pilih kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select>@error('categoryId')<small>{{ $message }}</small>@enderror</label>
-                        <label>Metode harga<div class="catalog-input flex min-h-11 items-center bg-neutral-100 text-neutral-700">Per kilogram</div><input type="hidden" wire:model="pricingMethod" value="weight"></label>
-                        <label>{{ $editingProductId ? 'Stok saat ini' : 'Stok awal (barang masuk)' }} (kg)<input wire:model="stockQuantity" type="number" min="0" step="0.001"><small>Masukkan angka saja, misalnya 5 atau 2.5. Satuan stok adalah kg.</small>@if(!$editingProductId)<small>Jumlah barang yang tersedia saat produk pertama kali ditambahkan.</small>@endif @error('stockQuantity')<small>{{ $message }}</small>@enderror</label>
-                        <label>Stok minimum (kg)<input wire:model="minimumStock" type="number" min="0" step="0.001"><small>Pemberitahuan stok menipis muncul saat stok mencapai batas ini. Bisa diubah kapan saja.</small>@error('minimumStock')<small>{{ $message }}</small>@enderror</label>
-                        <label class="!flex !flex-row !items-center gap-2"><input class="!w-4" wire:model="isActive" type="checkbox">Barang aktif</label>
+    <header class="rebuilt-page-title"><span class="catalog-eyebrow">KATALOG INVENTARIS</span><h2>Data Barang</h2><p>Kelola data, harga, dan stok barang dari satu tempat.</p></header>
+    <section class="unit-settings">
+        <div class="unit-settings-heading"><div><span class="catalog-eyebrow">PENGATURAN</span><h2>Daftar satuan</h2><p>Kelola satuan yang dapat dipakai untuk harga dan stok setiap barang.</p></div></div>
+        <livewire:units.manage-units />
+    </section>
+    <livewire:products.manage-product-categories />
+
+    <div class="rebuilt-catalog-heading"><p>Daftar barang</p><button class="button-primary" wire:click="create" type="button">Tambah barang</button></div>
+    <label class="catalog-search"><span class="sr-only">Cari barang</span><input class="catalog-input" wire:model.live.debounce.300ms="search" type="search" placeholder="Cari nama barang atau ID"></label>
+
+    <div class="rebuilt-product-grid">
+        @forelse($products as $product)
+            <button class="rebuilt-product-card" wire:key="admin-product-{{ $product->id }}" wire:click="viewDetails({{ $product->id }})" type="button" aria-label="Buka detail {{ $product->name }}">
+                <span class="rebuilt-product-image"><img src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $product->name }}" loading="lazy"></span>
+                <span class="rebuilt-product-name">{{ $product->name }}</span>
+                <span class="rebuilt-product-category">{{ $product->category?->name ?? 'Tanpa kategori' }}</span>
+            </button>
+        @empty
+            <div class="catalog-empty"><strong>Belum ada barang</strong><p>Tambahkan barang untuk mulai mengelola harga dan stok.</p></div>
+        @endforelse
+    </div>
+    <div class="catalog-pagination">{{ $products->links() }}</div>
+
+    @if($showForm)
+        <div class="catalog-modal-backdrop" wire:key="product-editor" wire:click.self="cancel">
+            <section class="catalog-modal rebuilt-editor" role="dialog" aria-modal="true" aria-labelledby="product-editor-title">
+                <div class="catalog-panel-heading"><div><span class="catalog-eyebrow">DATA BARANG</span><h2 id="product-editor-title">{{ $editingProductId ? 'Edit barang' : 'Tambah barang' }}</h2><p>ID dibuat otomatis. Ukuran, harga, dan stok bersifat fleksibel.</p></div><button class="button-secondary button-small" wire:click="cancel" type="button">Tutup</button></div>
+                <form wire:submit="save" class="catalog-form">
+                    <div class="rebuilt-form-grid">
+                        <label>ID barang<input type="text" value="{{ $sku }}" readonly></label>
+                        <label>Nama barang *<input wire:model="name" maxlength="180" required placeholder="Contoh: Begel">@error('name')<small>{{ $message }}</small>@enderror</label>
+                        <label>Kategori *<select wire:model="categoryId" required><option value="">Pilih kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select>@error('categoryId')<small>{{ $message }}</small>@enderror</label>
+                        <label>Merek<input wire:model="brandName" maxlength="120" placeholder="Opsional"></label>
+                        <label>Panjang<input wire:model="length" maxlength="80" placeholder="Opsional"></label>
+                        <label>Lebar<input wire:model="width" maxlength="80" placeholder="Opsional"></label>
+                        <label>Tinggi<input wire:model="height" maxlength="80" placeholder="Opsional"></label>
+                        <label>Bentuk<input wire:model="shape" maxlength="100" placeholder="Opsional"></label>
+                        <label>Diameter<input wire:model="diameter" maxlength="80" placeholder="Opsional"></label>
+                        <label>Tipe<input wire:model="type" maxlength="100" placeholder="Opsional"></label>
                     </div>
-                    <label>Deskripsi<textarea wire:model="description" rows="3" placeholder="Catatan produk (opsional)"></textarea>@error('description')<small>{{ $message }}</small>@enderror</label>
-                    <label>Foto barang<input wire:model="photo" type="file" accept="image/jpeg,image/png,image/webp">@error('photo')<small>{{ $message }}</small>@enderror</label>
-                    <div wire:loading wire:target="photo" class="text-xs text-neutral-500">Mengunggah foto...</div>
-                    @if($photo)<img class="product-photo-preview" src="{{ $photo->temporaryUrl() }}" alt="Pratinjau foto {{ $name }}">@elseif($currentImagePath)<img class="product-photo-preview" src="{{ asset('storage/'.$currentImagePath) }}" alt="Foto {{ $name }} saat ini" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'">@endif
-                    @if($currentImagePath)<button class="button-secondary button-small photo-remove-button" wire:click="removeCurrentPhoto" type="button">Hapus foto saat ini</button>@endif
-                    <div class="flex justify-end gap-2 border-t border-neutral-200 pt-4"><button class="button-secondary" wire:click="cancel" type="button">Batal</button><button class="button-primary" type="submit">Simpan barang</button></div>
+                    <label>Gambar barang<input wire:model="photo" type="file" accept="image/jpeg,image/png,image/webp">@error('photo')<small>{{ $message }}</small>@enderror</label>
+                    @if($photo)<img class="editor-photo-preview" src="{{ $photo->temporaryUrl() }}" alt="Pratinjau {{ $name }}">@elseif($currentImagePath)<img class="editor-photo-preview" src="{{ asset('storage/'.$currentImagePath) }}" alt="{{ $name }} saat ini">@endif
+                    @if($currentImagePath)<button class="button-secondary button-small self-start" wire:click="removeCurrentPhoto" type="button">Hapus gambar saat ini</button>@endif
+
+                    <section class="editor-section">
+                        <div class="editor-section-heading"><div><h3>Harga dan stok barang</h3><p>Tambahkan satu baris untuk setiap satuan. Stok tiap satuan tidak dikonversi.</p></div><button class="button-secondary button-small" wire:click="addProductOption" type="button">Tambah satuan</button></div>
+                        @error('productOptions')<small>{{ $message }}</small>@enderror
+                        @foreach($productOptions as $optionIndex => $option)
+                            <div class="unit-option-row" wire:key="product-option-{{ $option['id'] ?? 'new-'.$optionIndex }}">
+                                <label>Satuan<select wire:model="productOptions.{{ $optionIndex }}.unit_id"><option value="">Pilih satuan</option>@foreach($units as $unit)<option value="{{ $unit->id }}">{{ $unit->name }}</option>@endforeach</select></label>
+                                <label>Harga<input wire:model="productOptions.{{ $optionIndex }}.price" type="text" inputmode="decimal" x-on:focus="$el.value = $el.value.replaceAll('.', '').replace(',', '.')" x-on:blur="if ($el.value !== '') { const amount = Number($el.value.replace(',', '.')); if (!Number.isNaN(amount)) { $el.value = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(amount); $el.dispatchEvent(new Event('input', { bubbles: true })); } }" placeholder="Kosong jika belum dijual"></label>
+                                <label>Stok<input wire:model="productOptions.{{ $optionIndex }}.stock" type="text" inputmode="decimal" x-on:focus="$el.value = $el.value.replaceAll('.', '').replace(',', '.')" x-on:blur="if ($el.value !== '') { const amount = Number($el.value.replace(',', '.')); if (!Number.isNaN(amount)) { $el.value = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(amount); $el.dispatchEvent(new Event('input', { bubbles: true })); } }"></label>
+                                <button class="button-danger button-small" wire:click="removeProductOption({{ $optionIndex }})" type="button" aria-label="Hapus satuan">Hapus</button>
+                            </div>
+                        @endforeach
+                    </section>
+
+                    <div class="editor-actions"><button class="button-secondary" wire:click="cancel" type="button">Batal</button><button class="button-primary" type="submit">Simpan barang</button></div>
                 </form>
             </section>
         </div>
     @endif
 
-    @if($detailsProduct)
-        @php($detailStock = (float) ($detailsProduct->inventoryLevels->firstWhere('inventory_type', 'finished')?->quantity ?? 0))
-        <div class="catalog-modal-backdrop" wire:key="product-details-{{ $detailsProduct->id }}" wire:click.self="closeDetails">
-            <section class="catalog-modal product-detail-modal" role="dialog" aria-modal="true" aria-labelledby="product-detail-title">
-                <div class="catalog-panel-heading"><div><h2 id="product-detail-title">Detail barang</h2><p>{{ $detailsProduct->sku }} · {{ $detailsProduct->category->name }}</p></div><button class="button-secondary button-small" wire:click="closeDetails" type="button">Tutup</button></div>
-                <div class="product-detail-summary"><img src="{{ $detailsProduct->image_path ? asset('storage/'.$detailsProduct->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="Foto {{ $detailsProduct->name }}" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'"><div><h3>{{ $detailsProduct->name }}</h3><p>{{ $detailsProduct->description ?: 'Tidak ada deskripsi.' }}</p><span class="catalog-status {{ $detailStock <= 0 || $detailStock <= (float) $detailsProduct->minimum_stock ? 'catalog-status-off' : 'catalog-status-on' }}">{{ $detailStock <= 0 ? 'Habis' : ($detailStock <= (float) $detailsProduct->minimum_stock ? 'Stok menipis' : 'Tersedia') }}</span></div></div>
-                <div class="product-detail-grid"><div><span>Kategori</span><strong>{{ $detailsProduct->category->name }}</strong></div><div><span>Satuan</span><strong>{{ $detailsProduct->unit->name }} ({{ $detailsProduct->unit->abbreviation }})</strong></div><div><span>Harga</span><strong>Diatur pada Atribut Kategori</strong></div><div><span>Stok saat ini</span><strong>@quantity($detailStock) {{ $detailsProduct->pricing_method === 'weight' ? 'kg' : $detailsProduct->unit->abbreviation }}</strong></div><div><span>Stok minimum</span><strong>@quantity($detailsProduct->minimum_stock) {{ $detailsProduct->pricing_method === 'weight' ? 'kg' : $detailsProduct->unit->abbreviation }}</strong></div></div>
-                @if($detailsProduct->specificationValues->isNotEmpty())<section class="product-detail-section"><h3>Spesifikasi</h3><div class="product-detail-specs">@foreach($detailsProduct->specificationValues as $value)<div wire:key="detail-spec-{{ $value->id }}"><span>{{ $value->specification->name }}</span><strong>{{ $value->value }}{{ $value->specification->measurement_unit ? ' '.$value->specification->measurement_unit : '' }}</strong></div>@endforeach</div></section>@endif
-                <section class="product-detail-section"><h3>Riwayat perubahan stok</h3><div class="table-scroll"><table class="catalog-table"><thead><tr><th>Waktu</th><th>Jenis</th><th>Perubahan</th><th>Saldo</th><th>Pengguna</th><th>Keterangan</th></tr></thead><tbody>@forelse($detailMovements as $movement)<tr wire:key="detail-movement-{{ $movement->id }}"><td>{{ $movement->created_at->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</td><td>{{ ['in' => 'Masuk', 'out' => 'Keluar', 'adjustment' => 'Penyesuaian', 'sale' => 'Penjualan'][$movement->movement_type] ?? $movement->movement_type }}</td><td>{{ $movement->quantity > 0 ? '+' : '' }}@quantity($movement->quantity)</td><td>@quantity($movement->balance_after)</td><td>{{ $movement->user->name }}</td><td>{{ $movement->reference ?: $movement->notes ?: '—' }}</td></tr>@empty<tr><td colspan="6">Belum ada perubahan stok tercatat.</td></tr>@endforelse</tbody></table></div></section>
+    @if($detailsProduct && !$showForm)
+        <div class="catalog-modal-backdrop" wire:key="product-detail-{{ $detailsProduct->id }}" wire:click.self="closeDetails">
+            <section class="catalog-modal rebuilt-detail" role="dialog" aria-modal="true" aria-labelledby="product-detail-title">
+                <div class="catalog-panel-heading"><div><span class="catalog-eyebrow">DETAIL BARANG</span><h2 id="product-detail-title">{{ $detailsProduct->name }}</h2><p>ID {{ $detailsProduct->sku }}</p></div><div class="flex gap-2"><button class="button-secondary button-small" wire:click="edit({{ $detailsProduct->id }})" type="button">Edit barang</button><button class="button-secondary button-small" wire:click="closeDetails" type="button">Tutup</button></div></div>
+                @if(session('status'))<div class="catalog-notice">{{ session('status') }}</div>@endif
+                <div class="detail-product-summary"><img src="{{ $detailsProduct->image_path ? asset('storage/'.$detailsProduct->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $detailsProduct->name }}"><div><p>{{ $detailsProduct->brand?->name ?? 'Tanpa merek' }}</p><p class="detail-category-label">Kategori · {{ $detailsProduct->category?->name ?? 'Tanpa kategori' }}</p></div></div>
+                <div class="detail-attributes"><div><span>Panjang</span><strong>{{ $detailsProduct->length ?: '—' }}</strong></div><div><span>Lebar</span><strong>{{ $detailsProduct->width ?: '—' }}</strong></div><div><span>Tinggi</span><strong>{{ $detailsProduct->height ?: '—' }}</strong></div><div><span>Bentuk</span><strong>{{ $detailsProduct->shape ?: '—' }}</strong></div><div><span>Diameter</span><strong>{{ $detailsProduct->diameter ?: '—' }}</strong></div><div><span>Tipe</span><strong>{{ $detailsProduct->type ?: '—' }}</strong></div></div>
+                <section class="detail-list-section"><div class="editor-section-heading"><h3>Stok</h3></div>
+                    <div class="detail-stock-list">
+                        @forelse($detailsProduct->unitOptions as $option)
+                            @if($loop->first)<div class="detail-stock-header"><span>Satuan</span><span>Harga</span><span>Stok</span></div>@endif
+                            <div class="detail-stock-row" wire:key="detail-stock-{{ $option->id }}"><strong>{{ $option->unit->name }}</strong><span>{{ $option->price !== null ? 'Rp '.number_format((float) $option->price, 0, ',', '.') : 'Belum diatur' }}</span><strong>{{ rtrim(rtrim(number_format((float) $option->stock, 3, ',', '.'), '0'), ',') }} {{ $option->unit->name }}</strong></div>
+                        @empty
+                            <p>Belum ada stok.</p>
+                        @endforelse
+                    </div>
+                </section>
+                <div class="editor-actions"><button class="button-danger" wire:click="delete({{ $detailsProduct->id }})" wire:confirm="Arsipkan barang {{ $detailsProduct->name }}? Riwayat transaksi akan tetap tersimpan." type="button">Hapus barang</button></div>
             </section>
         </div>
     @endif

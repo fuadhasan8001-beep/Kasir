@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class StockMovement extends Model
 {
     protected $fillable = [
-        'product_id', 'user_id', 'sale_id', 'custom_order_id', 'custom_order_item_id', 'movement_type', 'quantity', 'balance_after',
+        'product_id', 'product_variant_id', 'unit_id', 'user_id', 'sale_id', 'custom_order_id', 'custom_order_item_id', 'movement_type', 'quantity', 'balance_after',
         'inventory_type', 'reference', 'notes',
     ];
 
@@ -20,6 +20,16 @@ class StockMovement extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function variant(): BelongsTo
+    {
+        return $this->belongsTo(ProductVariant::class, 'product_variant_id');
+    }
+
+    public function unit(): BelongsTo
+    {
+        return $this->belongsTo(Unit::class);
     }
 
     public function user(): BelongsTo

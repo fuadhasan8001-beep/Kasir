@@ -3,10 +3,11 @@
 namespace Tests\Feature;
 
 use App\Livewire\Sales\PointOfSale;
-use App\Models\InventoryLevel;
 use App\Models\Product;
-use App\Models\ProductSpecification;
+use App\Models\ProductUnitOption;
 use App\Models\ProductVariant;
+use App\Models\SaleItem;
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -18,351 +19,228 @@ class CashierCheckoutTest extends TestCase
 
     public function test_product_card_adds_a_regular_product_to_the_cart(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        InventoryLevel::create([
-            'product_id' => $product->id,
-            'inventory_type' => 'finished',
-            'quantity' => 4,
-        ]);
-
-        Livewire::actingAs($admin);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi Polos', 10000, 4);
+        Livewire::actingAs($user);
 
         Livewire::test(PointOfSale::class)
             ->call('addProduct', $product->id)
-            ->assertHasNoErrors()
-            ->assertSee('product-placeholder-steel.svg')
-            ->assertDontSee('Barang dipilih')
-            ->assertSet('showProductDetails', true)
-            ->assertCount('cart', 0)
+            ->call('selectUnitOption', $option->id)
             ->set('quantity', '1')
             ->call('addItem')
             ->assertHasNoErrors()
             ->assertSet('showProductDetails', false)
             ->assertCount('cart', 1)
             ->assertSet('cart.0.product_id', $product->id)
-            ->assertSet('cart.0.line_total', 10000.0);
+            ->assertSet('cart.0.line_total', 10000.0)
+            ->assertDispatched('purchase-added');
+    }
+
+    public function test_pesan_starts_checkout_while_the_cart_button_only_adds_the_item(): void
+    {
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi Langsung', 15000, 5);
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)
+            ->call('addProduct', $product->id)
+            ->call('selectUnitOption', $option->id)
+            ->set('quantity', '2')
+            ->call('orderNow')
+            ->assertHasNoErrors()
+            ->assertSet('showConfirmation', true)
+            ->assertCount('cart', 1)
+            ->assertDispatched('purchase-added');
     }
 
     public function test_cart_route_restores_the_products_selected_from_the_catalog(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000]);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
-        Livewire::actingAs($admin);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi Ulir', 10000, 5);
+        Livewire::actingAs($user);
 
         Livewire::test(PointOfSale::class)
             ->call('addProduct', $product->id)
+            ->call('selectUnitOption', $option->id)
             ->set('quantity', '2')
             ->call('addItem')
             ->assertHasNoErrors();
 
-        $this->get(route('kasir.cart'))
-            ->assertOk()
-            ->assertSee('Keranjang transaksi')
-            ->assertSee($product->name)
-            ->assertSee('2,000');
+        $this->get(route('kasir.cart'))->assertOk()->assertSee('Keranjang')->assertSee($product->name)->assertSee('20.000');
     }
 
-    public function test_identical_products_and_specifications_are_combined_in_the_cart(): void
+    public function test_identical_products_remain_independent_cart_lines_that_can_be_changed(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
-
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('quantity', '2')
-            ->call('addItem')
-            ->call('addProduct', $product->id)
-            ->set('quantity', '3')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertCount('cart', 1)
-            ->assertSet('cart.0.quantity', 5.0)
-            ->assertSet('cart.0.line_total', 50000.0);
-    }
-
-    public function test_products_with_different_specifications_remain_separate_cart_items(): void
-    {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        ProductSpecification::create([
-            'category_id' => $product->category_id,
-            'name' => 'Diameter',
-            'key' => 'diameter',
-            'data_type' => 'text',
-            'options' => ['Ø10 mm', 'Ø12 mm'],
-            'allow_custom' => false,
-            'is_required' => true,
-            'sort_order' => 1,
-        ]);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
-
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('specificationInputs.diameter', 'Ø10 mm')
-            ->set('quantity', '1')
-            ->call('addItem')
-            ->call('addProduct', $product->id)
-            ->set('specificationInputs.diameter', 'Ø12 mm')
-            ->set('quantity', '1')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertCount('cart', 2)
-            ->assertSet('cart.0.specifications', ['Diameter' => 'Ø10 mm'])
-            ->assertSet('cart.1.specifications', ['Diameter' => 'Ø12 mm']);
-    }
-
-    public function test_catalog_displays_the_database_price_on_the_product_card(): void
-    {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 12500, 'pricing_method' => 'unit']);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
-
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->assertSee($product->name)
-            ->assertSee('12.500')
-            ->call('addProduct', $product->id)
-            ->assertSee('12.500')
-            ->set('quantity', '1')
-            ->assertSee('12.500');
-    }
-
-    public function test_cashier_allows_a_custom_specification_after_the_saved_size_options(): void
-    {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000]);
-        ProductSpecification::create([
-            'category_id' => $product->category_id,
-            'name' => 'Ukuran',
-            'key' => 'ukuran',
-            'data_type' => 'text',
-            'options' => ['40 cm'],
-            'allow_custom' => false,
-            'is_required' => true,
-            'sort_order' => 1,
-        ]);
-        ProductVariant::create([
-            'product_id' => $product->id,
-            'specifications' => ['ukuran' => '40 cm'],
-            'selling_price' => 12000,
-            'is_active' => true,
-        ]);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
-
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->call('selectSizePreset', '__custom__')
-            ->set('customSpecificationInputs.ukuran', '55 cm')
-            ->set('quantity', '1')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertCount('cart', 1)
-            ->assertSet('cart.0.specification_values', ['ukuran' => '55 cm']);
-    }
-
-    public function test_custom_product_card_opens_specification_form_before_adding_to_cart(): void
-    {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['name' => 'Cakar Ayam', 'selling_price' => 25000, 'pricing_method' => 'weight']);
-        $specification = ProductSpecification::create([
-            'category_id' => $product->category_id,
-            'name' => 'Ukuran',
-            'key' => 'ukuran',
-            'data_type' => 'text',
-            'options' => ['40 x 40 cm'],
-            'allow_custom' => true,
-            'is_required' => true,
-            'sort_order' => 1,
-        ]);
-        InventoryLevel::create([
-            'product_id' => $product->id,
-            'inventory_type' => 'finished',
-            'quantity' => 12,
-        ]);
-
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->assertSet('showProductDetails', true)
-            ->assertCount('cart', 0)
-            ->set('actualWeight', '2')
-            ->set('specificationInputs.ukuran', '40 x 40 cm')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertSet('showProductDetails', false)
-            ->assertCount('cart', 1)
-            ->assertSet('cart.0.line_total', 50000.0)
-            ->assertSet('cart.0.specifications', ['Ukuran' => '40 x 40 cm']);
-    }
-
-    public function test_editing_a_cart_item_keeps_the_original_line_until_saved(): void
-    {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        InventoryLevel::create([
-            'product_id' => $product->id,
-            'inventory_type' => 'finished',
-            'quantity' => 10,
-        ]);
-
-        Livewire::actingAs($admin);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Plat Besi', 10000, 8);
+        Livewire::actingAs($user);
 
         $component = Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('quantity', '1')
-            ->call('addItem')
-            ->assertCount('cart', 1);
-        $cartKey = $component->get('cart.0.key');
+            ->call('addProduct', $product->id)->call('selectUnitOption', $option->id)->set('quantity', '2')->call('addItem')
+            ->call('addProduct', $product->id)->call('selectUnitOption', $option->id)->set('quantity', '3')->call('addItem')
+            ->assertHasNoErrors()->assertCount('cart', 2);
 
-        $component->call('editItem', $cartKey)
-            ->assertSet('showProductDetails', true)
-            ->assertCount('cart', 1)
-            ->set('quantity', '3')
-            ->set('unitPrice', '12000')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertSet('showProductDetails', false)
-            ->assertCount('cart', 1)
-            ->assertSet('cart.0.quantity', 3.0)
-            ->assertSet('cart.0.line_total', 30000.0);
+        $key = $component->get('cart.0.key');
+        $component->call('updateQuantity', $key, '1')->assertSet('cart.0.quantity', 1.0)->assertSet('cart.0.line_total', 10000.0)
+            ->call('startCheckout')->set('amountReceived', '40000')->call('checkout')->assertHasNoErrors();
+        $this->assertEquals(4, (float) $option->fresh()->stock);
+    }
+
+    public function test_products_with_different_variants_remain_separate_cart_items(): void
+    {
+        $user = User::factory()->create();
+        $product = Product::factory()->create(['name' => 'Besi Siku']);
+        $unit = Unit::factory()->create(['name' => 'Pieces', 'abbreviation' => 'pcs']);
+        $variants = collect(['20 × 20 mm', '30 × 30 mm'])->map(function (string $name) use ($product, $unit): array {
+            $variant = ProductVariant::create(['product_id' => $product->id, 'name' => $name, 'specifications' => [], 'selling_price' => 9000, 'is_active' => true]);
+            $option = ProductUnitOption::factory()->create(['product_id' => $product->id, 'product_variant_id' => $variant->id, 'variant_scope' => 'v:'.$variant->id, 'unit_id' => $unit->id, 'price' => 9000, 'stock' => 5]);
+
+            return [$variant, $option];
+        });
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)
+            ->call('addProduct', $product->id)->call('selectVariant', $variants[0][0]->id)->call('selectUnitOption', $variants[0][1]->id)->call('addItem')
+            ->call('addProduct', $product->id)->call('selectVariant', $variants[1][0]->id)->call('selectUnitOption', $variants[1][1]->id)->call('addItem')
+            ->assertHasNoErrors()->assertCount('cart', 2)
+            ->assertSet('cart.0.variant_name', '20 × 20 mm')
+            ->assertSet('cart.1.variant_name', '30 × 30 mm');
+    }
+
+    public function test_catalog_hides_price_until_a_product_is_opened(): void
+    {
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Kawat Bendrat', 12500, 5);
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)->assertSee($product->name)->assertDontSee('12.500')
+            ->call('addProduct', $product->id)->assertSee('12.500')
+            ->call('selectUnitOption', $option->id)->assertSee('Pesan')->assertSee('Masukkan ke keranjang')->assertSee('purchase-success-toast')
+            ->set('quantity', '1')->assertSee('12.500');
+    }
+
+    public function test_cashier_product_detail_shows_complete_specifications_in_length_width_height_order(): void
+    {
+        $user = User::factory()->create();
+        $product = Product::factory()->create([
+            'name' => 'Besi Detail Kasir',
+            'length' => '8 m',
+            'width' => '2 m',
+            'height' => '3 m',
+            'shape' => 'Kotak',
+            'diameter' => '8 mm',
+            'type' => 'Besi',
+        ]);
+        Unit::factory()->create();
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)
+            ->call('addProduct', $product->id)
+            ->assertSeeInOrder(['Data barang', 'Panjang', '8 m', 'Lebar', '2 m', 'Tinggi', '3 m', 'Bentuk', 'Kotak', 'Diameter', '8 mm', 'Tipe', 'Besi']);
+    }
+
+    public function test_cashier_can_pick_an_admin_created_variant_without_category_options(): void
+    {
+        $user = User::factory()->create();
+        $product = Product::factory()->create(['name' => 'Begel']);
+        $unit = Unit::factory()->create(['name' => 'Kilogram', 'abbreviation' => 'kg']);
+        $variant = ProductVariant::create(['product_id' => $product->id, 'name' => '10 × 15 cm', 'diameter' => '8 mm', 'specifications' => [], 'selling_price' => 15000, 'is_active' => true]);
+        $option = ProductUnitOption::factory()->create(['product_id' => $product->id, 'product_variant_id' => $variant->id, 'variant_scope' => 'v:'.$variant->id, 'unit_id' => $unit->id, 'price' => 15000, 'stock' => 12]);
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->assertSet('variantId', null)
+            ->call('selectVariant', $variant->id)->call('selectUnitOption', $option->id)->set('quantity', '2')->call('addItem')
+            ->assertHasNoErrors()->assertSet('cart.0.specifications', ['Ukuran' => '10 × 15 cm', 'Diameter' => '8 mm']);
+    }
+
+    public function test_product_with_variants_requires_a_variant_and_a_priced_unit_before_adding(): void
+    {
+        $user = User::factory()->create();
+        $product = Product::factory()->create();
+        $variant = ProductVariant::create(['product_id' => $product->id, 'name' => '40 × 40 cm', 'specifications' => [], 'selling_price' => 1, 'is_active' => true]);
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->set('quantity', '1')->call('addItem')->assertHasErrors('variantId')
+            ->call('selectVariant', $variant->id)->call('addItem')->assertHasErrors('unitOptionId');
+    }
+
+    public function test_cashier_quantity_changes_update_the_cart_total(): void
+    {
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Cakar Ayam', 25000, 10);
+        Livewire::actingAs($user);
+
+        $component = Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->call('selectUnitOption', $option->id)
+            ->set('quantity', '1')->call('addItem')->assertHasNoErrors();
+        $component->call('updateQuantity', $component->get('cart.0.key'), '3')->assertSet('cart.0.line_total', 75000.0);
     }
 
     public function test_insufficient_cash_does_not_save_the_sale_or_reduce_stock(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        InventoryLevel::create([
-            'product_id' => $product->id,
-            'inventory_type' => 'finished',
-            'quantity' => 5,
-        ]);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi Beton', 10000, 5);
+        Livewire::actingAs($user);
 
-        Livewire::actingAs($admin);
-
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('quantity', '1')
-            ->call('addItem')
-            ->call('startCheckout')
-            ->set('amountReceived', '9999')
-            ->call('checkout')
-            ->assertHasErrors('amountReceived');
+        Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->call('selectUnitOption', $option->id)
+            ->set('quantity', '1')->call('addItem')->call('startCheckout')->set('amountReceived', '9999')->call('checkout')->assertHasErrors('amountReceived');
 
         $this->assertDatabaseCount('sales', 0);
-        $this->assertDatabaseHas('inventory_levels', [
-            'product_id' => $product->id,
-            'quantity' => 5,
-        ]);
+        $this->assertEquals(5, (float) $option->fresh()->stock);
     }
 
-    public function test_cashier_records_cash_sale_and_decrements_stock(): void
+    public function test_cashier_records_sale_and_decrements_only_selected_unit_stock(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        InventoryLevel::create([
-            'product_id' => $product->id,
-            'inventory_type' => 'finished',
-            'quantity' => 5,
-        ]);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi Hollow', 10000, 5);
+        Livewire::actingAs($user);
 
-        Livewire::actingAs($admin);
+        Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->call('selectUnitOption', $option->id)
+            ->set('quantity', '2')->call('addItem')->call('startCheckout')->set('amountReceived', '25000')->call('checkout')
+            ->assertHasNoErrors()->assertSet('completedReceipt.total', 20000.0)->assertSee('Cetak struk');
 
-        $component = Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('quantity', '2')
-            ->set('unitPrice', '12000')
-            ->call('addItem')
-            ->assertHasNoErrors();
-        $checkoutToken = $component->get('checkoutToken');
-        $cart = $component->get('cart');
-
-        $component
-            ->set('cart.0.unit_price', 999999999)
-            ->set('cart.0.line_total', 999999999)
-            ->set('amountReceived', '25000')
-            ->call('checkout')
-            ->assertHasNoErrors()
-            ->assertSet('showConfirmation', false)
-            ->assertSet('completedReceipt.total', 20000.0)
-            ->assertSee('Cetak struk');
-
-        $component->set('checkoutToken', $checkoutToken)->set('cart', $cart)->set('amountReceived', '25000')->call('checkout')->assertHasNoErrors();
-
-        $this->assertDatabaseHas('sales', [
-            'user_id' => $admin->id,
-            'total' => 20000,
-            'payment_method' => 'cash',
-            'amount_received' => 25000,
-            'change_amount' => 5000,
-            'payment_status' => 'paid',
-        ]);
-        $this->assertDatabaseHas('inventory_levels', [
-            'product_id' => $product->id,
-            'quantity' => 3,
-        ]);
-        $this->assertDatabaseHas('stock_movements', [
-            'product_id' => $product->id,
-            'movement_type' => 'sale',
-            'quantity' => -2,
-        ]);
+        $this->assertDatabaseHas('sales', ['user_id' => $user->id, 'total' => 20000, 'payment_method' => 'cash', 'amount_received' => 25000, 'change_amount' => 5000, 'payment_status' => 'paid']);
+        $this->assertEquals(3, (float) $option->fresh()->stock);
+        $this->assertDatabaseHas('stock_movements', ['product_id' => $product->id, 'unit_id' => $option->unit_id, 'movement_type' => 'sale', 'quantity' => -2]);
         $this->assertDatabaseCount('sales', 1);
-        $this->assertDatabaseCount('stock_movements', 1);
     }
 
-    public function test_cashier_uses_the_database_price_for_the_selected_standard_variant(): void
+    public function test_cashier_uses_price_current_at_checkout_and_keeps_the_price_snapshot(): void
     {
-        $admin = User::factory()->create();
-        $product = Product::factory()->create(['selling_price' => 10000, 'pricing_method' => 'unit']);
-        $specification = ProductSpecification::create([
-            'category_id' => $product->category_id,
-            'name' => 'Diameter',
-            'key' => 'diameter',
-            'data_type' => 'text',
-            'options' => ['Ø10 mm', 'Ø12 mm'],
-            'allow_custom' => false,
-            'is_required' => true,
-            'sort_order' => 1,
-        ]);
-        ProductVariant::create([
-            'product_id' => $product->id,
-            'specifications' => [$specification->key => 'Ø12 mm'],
-            'selling_price' => 15000,
-            'is_active' => true,
-        ]);
-        InventoryLevel::create(['product_id' => $product->id, 'inventory_type' => 'finished', 'quantity' => 5]);
+        $user = User::factory()->create();
+        [$product, $option] = $this->productWithOption('Besi CNP', 10000, 10);
+        Livewire::actingAs($user);
 
-        Livewire::actingAs($admin);
+        $component = Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->call('selectUnitOption', $option->id)
+            ->set('quantity', '2')->call('addItem')->assertHasNoErrors();
+        $option->update(['price' => 12000]);
+        $component->call('startCheckout')->set('amountReceived', '24000')->call('checkout')->assertHasNoErrors()->assertSet('completedReceipt.total', 24000.0);
 
-        Livewire::test(PointOfSale::class)
-            ->call('addProduct', $product->id)
-            ->set('specificationInputs.diameter', 'Ø12 mm')
-            ->set('quantity', '2')
-            ->call('addItem')
-            ->assertHasNoErrors()
-            ->assertSet('cart.0.unit_price', 15000.0)
-            ->assertSet('cart.0.line_total', 30000.0)
-            ->set('cart.0.unit_price', 1)
-            ->set('cart.0.line_total', 2)
-            ->set('amountReceived', '30000')
-            ->call('checkout')
-            ->assertHasNoErrors()
-            ->assertSet('completedReceipt.total', 30000.0);
+        $this->assertEquals(12000, (float) SaleItem::query()->firstOrFail()->unit_price);
+    }
 
-        $this->assertDatabaseHas('sale_items', [
-            'product_id' => $product->id,
-            'unit_price' => 15000,
-            'line_total' => 30000,
-        ]);
+    public function test_cashier_uses_configured_price_for_the_selected_standard_variant(): void
+    {
+        $user = User::factory()->create();
+        $product = Product::factory()->create(['name' => 'Besi Siku']);
+        $unit = Unit::factory()->create(['name' => 'Pieces', 'abbreviation' => 'pcs']);
+        $variant = ProductVariant::create(['product_id' => $product->id, 'name' => '30 × 30 mm', 'specifications' => [], 'selling_price' => 15000, 'is_active' => true]);
+        $option = ProductUnitOption::factory()->create(['product_id' => $product->id, 'product_variant_id' => $variant->id, 'variant_scope' => 'v:'.$variant->id, 'unit_id' => $unit->id, 'price' => 15000, 'stock' => 5]);
+        Livewire::actingAs($user);
+
+        Livewire::test(PointOfSale::class)->call('addProduct', $product->id)->call('selectVariant', $variant->id)->call('selectUnitOption', $option->id)
+            ->set('quantity', '2')->call('addItem')->assertHasNoErrors()->set('cart.0.unit_price', 1)->set('cart.0.line_total', 2)
+            ->call('startCheckout')->set('amountReceived', '30000')->call('checkout')->assertHasNoErrors()->assertSet('completedReceipt.total', 30000.0);
+
+        $this->assertDatabaseHas('sale_items', ['product_id' => $product->id, 'product_variant_id' => $variant->id, 'unit_price' => 15000, 'line_total' => 30000]);
+    }
+
+    /** @return array{Product, ProductUnitOption} */
+    private function productWithOption(string $name, int $price, float $stock): array
+    {
+        $product = Product::factory()->create(['name' => $name]);
+        $unit = Unit::factory()->create(['name' => 'Pieces '.$name, 'abbreviation' => substr(md5($name), 0, 6)]);
+        $option = ProductUnitOption::factory()->create(['product_id' => $product->id, 'unit_id' => $unit->id, 'price' => $price, 'stock' => $stock]);
+
+        return [$product, $option];
     }
 }

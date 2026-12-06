@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SaleItem extends Model
 {
     protected $fillable = [
-        'sale_id', 'product_id', 'product_name', 'unit_name', 'pricing_basis', 'quantity', 'actual_weight',
+        'sale_id', 'product_id', 'product_variant_id', 'unit_id', 'product_name', 'unit_name', 'pricing_basis', 'quantity', 'actual_weight',
         'specifications', 'notes', 'unit_price', 'unit_cost', 'line_total',
     ];
 
@@ -32,5 +32,15 @@ class SaleItem extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function variant(): BelongsTo
+    {
+        return $this->belongsTo(ProductVariant::class, 'product_variant_id');
+    }
+
+    public function unit(): BelongsTo
+    {
+        return $this->belongsTo(Unit::class);
     }
 }

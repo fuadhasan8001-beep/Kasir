@@ -30,7 +30,7 @@ Route::middleware('auth')->group(function () {
     Route::view('/transactions', 'sales.index')->name('sales.index');
     Route::view('/inventory', 'inventory.index')->name('inventory.index');
     Route::view('/products', 'catalog.products')->name('products.index');
-    Route::view('/categories', 'catalog.categories')->name('categories.index');
+    Route::redirect('/categories', '/products')->name('categories.index');
     Route::redirect('/expenses', '/laporan#pengeluaran')->name('expenses.index');
     Route::view('/pesanan', 'sales.create')->name('orders.custom');
     Route::redirect('/orders', '/pesanan');

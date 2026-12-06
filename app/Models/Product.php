@@ -18,6 +18,7 @@ class Product extends Model
     protected $fillable = [
         'sku', 'barcode', 'name', 'category_id', 'brand_id', 'unit_id', 'product_type',
         'pricing_method', 'description', 'image_path', 'purchase_price', 'selling_price', 'minimum_stock', 'dimension_stocks', 'dimension_sets', 'is_active',
+        'diameter', 'length', 'height', 'width', 'shape', 'type',
     ];
 
     protected function casts(): array
@@ -62,8 +63,18 @@ class Product extends Model
         return $this->hasMany(ProductVariant::class);
     }
 
+    public function unitOptions(): HasMany
+    {
+        return $this->hasMany(ProductUnitOption::class);
+    }
+
     public function inventoryLevels(): HasMany
     {
         return $this->hasMany(InventoryLevel::class);
+    }
+
+    public function stockMovements(): HasMany
+    {
+        return $this->hasMany(StockMovement::class);
     }
 }

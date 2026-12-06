@@ -20,6 +20,12 @@ class TransactionHistory extends Component
 
     public ?int $expandedSaleId = null;
 
+    public function mount(): void
+    {
+        $recentSaleId = session()->pull('recent_sale_id');
+        $this->expandedSaleId = is_numeric($recentSaleId) ? (int) $recentSaleId : null;
+    }
+
     public function updatedSearch(): void
     {
         $this->resetPage();

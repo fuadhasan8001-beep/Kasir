@@ -42,15 +42,17 @@ class AuthenticationTest extends TestCase
 
         $this->actingAs($user);
 
-        foreach (['dashboard', 'sales.create', 'orders.custom', 'sales.index', 'inventory.index', 'expenses.index', 'products.index', 'categories.index', 'units.index', 'profile.edit'] as $route) {
+        foreach (['dashboard', 'sales.create', 'orders.custom', 'sales.index', 'inventory.index', 'products.index', 'profile.edit'] as $route) {
             $this->get(route($route))->assertOk();
         }
+        $this->get(route('categories.index'))->assertRedirect(route('products.index'));
+        $this->get(route('expenses.index'))->assertRedirect('/laporan#pengeluaran');
 
         $dashboard = $this->get(route('dashboard'))
             ->assertSee('Administrator')
             ->assertSee('Riwayat Penjualan')
             ->assertSee('Data Barang')
-            ->assertSee('Kategori')
+            ->assertDontSee('Spesifikasi')
             ->assertSee('Satuan')
             ->assertSee('Inventaris')
             ->assertSee('Pengeluaran')

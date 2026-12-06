@@ -30,6 +30,11 @@ class Unit extends Model
         return $this->hasMany(ProductUnit::class);
     }
 
+    public function priceOptions(): HasMany
+    {
+        return $this->hasMany(ProductUnitOption::class);
+    }
+
     public function convertedProducts(): BelongsToMany
     {
         return $this->belongsToMany(Product::class, 'product_units')->withPivot(['conversion_factor', 'is_base'])->withTimestamps();

@@ -4,6 +4,7 @@ namespace App\Livewire\Units;
 
 use App\Models\Product;
 use App\Models\Unit;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -15,10 +16,6 @@ class ManageUnits extends Component
     public string $search = '';
 
     public string $name = '';
-
-    public string $abbreviation = '';
-
-    public int $decimalPlaces = 0;
 
     public ?int $editingUnitId = null;
 
@@ -36,31 +33,25 @@ class ManageUnits extends Component
     {
         $this->editingUnitId = $unit->id;
         $this->name = $unit->name;
-        $this->abbreviation = $unit->abbreviation;
-        $this->decimalPlaces = $unit->decimal_places;
     }
 
     public function save(): void
     {
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:80', Rule::unique('units', 'name')->ignore($this->editingUnitId)],
-            'abbreviation' => ['required', 'string', 'max:16', Rule::unique('units', 'abbreviation')->ignore($this->editingUnitId)],
-            'decimalPlaces' => ['required', 'integer', 'between:0,6'],
         ], [
             'name.required' => 'Nama satuan wajib diisi.',
-            'abbreviation.required' => 'Singkatan satuan wajib diisi.',
-            'decimalPlaces.between' => 'Jumlah desimal harus antara 0 sampai 6.',
         ]);
 
-        Unit::updateOrCreate(
-            ['id' => $this->editingUnitId],
-            [
-                'name' => $validated['name'],
-                'abbreviation' => strtolower($validated['abbreviation']),
-                'decimal_places' => $validated['decimalPlaces'],
-                'is_active' => true,
-            ],
-        );
+        $unit = $this->editingUnitId ? Unit::query()->findOrFail($this->editingUnitId) : new Unit;
+        $abbreviation = $unit->exists ? $unit->abbreviation : $this->uniqueAbbreviation($validated['name']);
+
+        $unit->fill([
+            'name' => $validated['name'],
+            'abbreviation' => $abbreviation,
+            'decimal_places' => $unit->exists ? $unit->decimal_places : 0,
+            'is_active' => true,
+        ])->save();
 
         $this->resetForm();
         session()->flash('status', 'Satuan berhasil disimpan.');
@@ -69,9 +60,8 @@ class ManageUnits extends Component
     public function delete(Unit $unit): void
     {
 
-        if (Product::withTrashed()->where('unit_id', $unit->id)->exists() || $unit->productUnits()->exists()) {
-            $unit->update(['is_active' => false]);
-            session()->flash('status', 'Satuan dipakai produk sehingga dinonaktifkan, bukan dihapus.');
+        if (Product::withTrashed()->where('unit_id', $unit->id)->exists() || $unit->productUnits()->exists() || $unit->priceOptions()->exists()) {
+            session()->flash('status', 'Satuan tidak dapat dihapus karena masih terhubung dengan data barang.');
 
             return;
         }
@@ -87,17 +77,29 @@ class ManageUnits extends Component
 
     private function resetForm(): void
     {
-        $this->reset('name', 'abbreviation', 'decimalPlaces', 'editingUnitId');
-        $this->decimalPlaces = 0;
+        $this->reset('name', 'editingUnitId');
         $this->resetValidation();
+    }
+
+    private function uniqueAbbreviation(string $name): string
+    {
+        $base = Str::slug($name) ?: 'unit';
+        $abbreviation = Str::limit($base, 16, '');
+        $suffix = 1;
+
+        while (Unit::query()->where('abbreviation', $abbreviation)->exists()) {
+            $ending = (string) $suffix++;
+            $abbreviation = Str::limit($base, 16 - strlen($ending), '').$ending;
+        }
+
+        return $abbreviation;
     }
 
     public function render()
     {
         return view('livewire.units.manage-units', [
             'units' => Unit::query()
-                ->when($this->search, fn ($query) => $query->where(fn ($query) => $query->where('name', 'like', '%'.$this->search.'%')->orWhere('abbreviation', 'like', '%'.$this->search.'%')))
-                ->withCount('products')
+                ->when($this->search, fn ($query) => $query->where('name', 'like', '%'.$this->search.'%'))
                 ->orderBy('name')
                 ->paginate(10),
         ]);

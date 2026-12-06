@@ -176,9 +176,6 @@
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 8 9 5 9-5M3 8v10l9 5 9-5V8m-9 5v10"/></svg>
                     Data Barang
                 </a>
-                <div class="sidebar-subnav" aria-label="Pengaturan data barang">
-                    <a class="{{ request()->routeIs('categories.*') ? 'active' : '' }}" href="{{ route('categories.index') }}">Spesifikasi</a>
-                </div>
                 <a class="nav-item {{ request()->routeIs('inventory.*') ? 'active' : '' }}" href="{{ route('inventory.index') }}">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><path d="M4 7h15m0 0-3-3m3 3-3 3M20 17H5m0 0 3 3m-3-3 3-3"/></svg>
                     Inventaris
