@@ -12,11 +12,11 @@ class ProductUnitOption extends Model
     /** @use HasFactory<ProductUnitOptionFactory> */
     use HasFactory;
 
-    protected $fillable = ['product_id', 'product_variant_id', 'variant_scope', 'unit_id', 'price', 'stock'];
+    protected $fillable = ['product_id', 'product_variant_id', 'variant_scope', 'unit_id', 'price', 'stock', 'minimum_stock'];
 
     protected function casts(): array
     {
-        return ['price' => 'decimal:2', 'stock' => 'decimal:3'];
+        return ['price' => 'decimal:2', 'stock' => 'decimal:3', 'minimum_stock' => 'decimal:3'];
     }
 
     public function product(): BelongsTo

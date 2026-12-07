@@ -6,7 +6,33 @@
             <form class="catalog-form" wire:submit="createOrder">
                 <div class="pos-input-grid"><label>Nama pelanggan<input wire:model="customerName" maxlength="160">@error('customerName')<small>{{ $message }}</small>@enderror</label><label>Nomor telepon (opsional)<input type="tel" wire:model="customerPhone" maxlength="40" placeholder="Boleh dikosongkan"></label></div>
                 <div class="pos-input-grid"><label>Tanggal pesanan<input type="date" wire:model="orderDate">@error('orderDate')<small>{{ $message }}</small>@enderror</label><label>Jadwal pengambilan<input type="date" wire:model="estimatedCompletionDate">@error('estimatedCompletionDate')<small>{{ $message }}</small>@enderror</label></div>
-                <label>Barang<select wire:model.live="productId"><option value="">Pilih barang</option>@foreach($products as $product)<option value="{{ $product->id }}">{{ $product->name }} · {{ $product->sku }}</option>@endforeach</select>@error('productId')<small>{{ $message }}</small>@enderror</label>
+                <div class="cashier-catalog-filters order-product-filters">
+                    <label class="cashier-search"><span class="sr-only">Cari barang</span><input class="catalog-input" type="search" wire:model.live.debounce.300ms="productSearch" placeholder="Cari nama barang atau ID"></label>
+                    <label class="cashier-category-filter">Kategori<select class="catalog-input" wire:model.live="productCategoryFilter"><option value="">Semua kategori</option>@foreach($productCategories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</select></label>
+                </div>
+                @error('productId')<small>{{ $message }}</small>@enderror
+                <div class="cashier-product-grid order-product-grid">
+                    @forelse($products as $product)
+                        <button class="cashier-product-card {{ $productId === $product->id ? 'selected' : '' }}" wire:key="order-product-{{ $product->id }}" wire:click="selectProduct({{ $product->id }})" type="button" aria-label="Pilih {{ $product->name }}">
+                            <img src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $product->name }}" loading="lazy" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'">
+                            <div class="cashier-product-copy"><strong class="cashier-product-name">{{ $product->name }}</strong><small class="cashier-product-brand">{{ $product->brand?->name ?? 'Tanpa merek' }}</small><small class="cashier-product-category">Kategori · {{ $product->category?->name ?? 'Tanpa kategori' }}</small>
+                                @php
+                                    $orderCardSpecs = collect([
+                                        'Panjang' => $product->length,
+                                        'Lebar' => $product->width,
+                                        'Tinggi' => $product->height,
+                                        'Diameter' => $product->diameter,
+                                        'Bentuk' => $product->shape,
+                                        'Tipe' => $product->type,
+                                    ])->filter();
+                                @endphp
+                                @if($orderCardSpecs->isNotEmpty())<p>@foreach($orderCardSpecs as $label => $value){{ $label }} {{ $value }}@if(!$loop->last)<span aria-hidden="true"> · </span>@endif @endforeach</p>@endif
+                            </div>
+                        </button>
+                    @empty
+                        <div class="catalog-empty"><strong>Barang belum tersedia</strong><p>Barang aktif yang dibuat pada Data Barang akan tampil di sini.</p></div>
+                    @endforelse
+                </div>
                 @if($selectedProduct)
                     @php
                         $usesDiameterPrices = collect($dimensionSets)->contains(fn ($set) => filled($set['diameter'] ?? null));

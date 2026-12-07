@@ -28,6 +28,10 @@ class ManageCustomOrders extends Component
 
     public string $search = '';
 
+    public string $productSearch = '';
+
+    public string $productCategoryFilter = '';
+
     public string $statusFilter = '';
 
     public string $customerName = '';
@@ -128,6 +132,14 @@ class ManageCustomOrders extends Component
         $usesDiameterPrices = $this->hasConfiguredDiameterPrices($product->category);
         $this->priceBasis = $product->pricing_method === 'weight' || $usesDiameterPrices ? 'weight' : 'unit';
         $this->agreedPrice = (string) $product->selling_price;
+    }
+
+    public function selectProduct(int $productId): void
+    {
+        abort_unless(Product::query()->where('is_active', true)->whereKey($productId)->exists(), 404);
+
+        $this->productId = $productId;
+        $this->updatedProductId();
     }
 
     public function updatedSpecificationInputs(): void
@@ -816,7 +828,14 @@ class ManageCustomOrders extends Component
             ->values() ?? collect();
 
         return view('livewire.orders.manage-custom-orders', [
-            'products' => Product::query()->with('unit')->where('is_active', true)->orderBy('name')->get(),
+            'products' => Product::query()->with(['brand', 'category'])
+                ->where('is_active', true)
+                ->when($this->productCategoryFilter !== '', fn ($query) => $query->where('category_id', $this->productCategoryFilter))
+                ->when($this->productSearch, fn ($query) => $query->where(fn ($query) => $query
+                    ->where('name', 'like', '%'.$this->productSearch.'%')
+                    ->orWhere('sku', 'like', '%'.$this->productSearch.'%')))
+                ->orderBy('name')->limit(100)->get(),
+            'productCategories' => Category::query()->where('is_active', true)->orderBy('name')->get(),
             'selectedProduct' => $selectedProduct,
             'visibleOrderSpecifications' => $visibleOrderSpecifications,
             'dimensionSets' => $selectedProduct ? $this->dimensionSetsForCategory($selectedProduct->category) : [],

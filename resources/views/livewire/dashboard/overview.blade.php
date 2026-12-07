@@ -1,9 +1,10 @@
 <div class="dashboard-overview">
     <header class="dashboard-hero">
+        <canvas class="dashboard-flame-canvas" data-dashboard-flame aria-hidden="true"></canvas>
         <div class="dashboard-hero-copy">
-            <span class="dashboard-eyebrow">Ringkasan toko</span>
-            <h2>Selamat datang, {{ auth()->user()->name }}</h2>
-            <p>Pantau aktivitas Gunawan Jaya Steel dan lanjutkan pekerjaan hari ini.</p>
+            <span class="dashboard-eyebrow">GUNAWAN JAYA STEEL · RINGKASAN TOKO</span>
+            <h2>Selamat Datang di Gunawan Jaya Steel</h2>
+            <p>Membangun Bersama, Lebih Kuat. Pantau penjualan dan operasional toko dalam satu tempat.</p>
         </div>
         <div class="dashboard-hero-actions">
             <span class="dashboard-date-badge">
@@ -23,7 +24,7 @@
         </div>
         <div class="metric-grid dashboard-metrics">
             <a class="metric-card metric-card-link dashboard-metric-card" href="{{ route('products.index') }}">
-                <span class="dashboard-metric-label"><span class="dashboard-metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></span>Total produk</span>
+                <span class="dashboard-metric-label"><span class="dashboard-metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></span>Total Barang</span>
                 @if ($totalProducts > 0)
                     <strong>{{ number_format($totalProducts, 0, ',', '.') }}</strong>
                     <small>Barang aktif di katalog</small>
@@ -34,42 +35,70 @@
                 <span class="dashboard-card-arrow" aria-hidden="true">↗</span>
             </a>
             <a class="metric-card metric-card-link dashboard-metric-card" href="{{ route('riwayat') }}">
-                <span class="dashboard-metric-label"><span class="dashboard-metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5v5h5M5 10a8 8 0 1 1-1 5M12 8v4l3 2"/></svg></span>Transaksi hari ini</span>
-                @if ($todaySales > 0)
-                    <strong>{{ number_format($todaySales, 0, ',', '.') }}</strong>
-                    <small>Transaksi berhasil dibayar</small>
+                <span class="dashboard-metric-label"><span class="dashboard-metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5v5h5M5 10a8 8 0 1 1-1 5M12 8v4l3 2"/></svg></span>Total Transaksi</span>
+                @if ($allTimeSalesCount > 0)
+                    <strong>{{ number_format($allTimeSalesCount, 0, ',', '.') }}</strong>
+                    <small>Semua transaksi tercatat</small>
                 @else
-                    <strong class="metric-empty-state">Belum ada transaksi hari ini</strong>
-                    <small>Transaksi tercatat setelah pembayaran</small>
+                    <strong class="metric-empty-state">Belum ada transaksi</strong>
+                    <small>Transaksi akan tampil setelah tercatat</small>
                 @endif
                 <span class="dashboard-card-arrow" aria-hidden="true">↗</span>
             </a>
             <a class="metric-card metric-card-link dashboard-metric-card" href="{{ route('inventory.index') }}">
-                <span class="dashboard-metric-label"><span class="dashboard-metric-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12v9"/></svg></span>Total stok</span>
-                @if ($totalStockByUnit->isNotEmpty())
-                    <strong class="metric-stock-list">
-                        @foreach ($totalStockByUnit as $stock)
-                            <span wire:key="dashboard-stock-{{ $stock->abbreviation }}">@quantity($stock->total_quantity) {{ $stock->abbreviation }}</span>
-                        @endforeach
-                    </strong>
-                    <small>Total stok dikelompokkan per satuan</small>
-                @else
-                    <strong class="metric-empty-state">Belum ada stok</strong>
-                    <small>Stok barang akan tampil di sini</small>
-                @endif
+                <span class="dashboard-metric-label"><span class="dashboard-metric-icon dashboard-icon-warning" aria-hidden="true">!</span>Stok Menipis</span>
+                <strong>{{ number_format($lowStockCount, 0, ',', '.') }}</strong>
+                <small>Barang perlu diperiksa</small>
                 <span class="dashboard-card-arrow" aria-hidden="true">↗</span>
             </a>
             <a class="metric-card metric-card-link dashboard-metric-card" href="{{ route('reports.index') }}">
-                <span class="dashboard-metric-label"><span class="dashboard-metric-icon dashboard-metric-icon-text" aria-hidden="true">Rp</span>Pendapatan hari ini</span>
-                @if ($todaySales > 0)
-                    <strong>@rupiah($todayRevenue)</strong>
-                    <small>Dari transaksi yang berhasil dibayar</small>
+                <span class="dashboard-metric-label"><span class="dashboard-metric-icon dashboard-metric-icon-text" aria-hidden="true">Rp</span>Total Penjualan</span>
+                @if ($allTimeSalesCount > 0)
+                    <strong>@rupiah($allTimeRevenue)</strong>
+                    <small>Total transaksi lunas · semua waktu</small>
                 @else
-                    <strong class="metric-empty-state">Belum ada transaksi hari ini</strong>
-                    <small>Pendapatan tercatat setelah pembayaran</small>
+                    <strong class="metric-empty-state">Belum ada penjualan lunas</strong>
+                    <small>Penjualan tampil setelah pembayaran lunas</small>
                 @endif
                 <span class="dashboard-card-arrow" aria-hidden="true">↗</span>
             </a>
+        </div>
+    </section>
+
+    <section class="dashboard-chart-panel catalog-panel" aria-labelledby="dashboard-sales-chart-title">
+        <div class="dashboard-chart-heading"><div><span class="dashboard-eyebrow">PERFORMA TOKO</span><h2 id="dashboard-sales-chart-title">Grafik Penjualan</h2><p>Total penjualan lunas dalam periode terpilih.</p></div>
+            <div class="dashboard-chart-controls" role="group" aria-label="Periode grafik penjualan">
+                <button type="button" class="{{ $salesPeriod === '7' ? 'active' : '' }}" wire:click="$set('salesPeriod', '7')">7 hari</button>
+                <button type="button" class="{{ $salesPeriod === '30' ? 'active' : '' }}" wire:click="$set('salesPeriod', '30')">30 hari</button>
+                <button type="button" class="{{ $salesPeriod === '365' ? 'active' : '' }}" wire:click="$set('salesPeriod', '365')">1 tahun</button>
+            </div>
+        </div>
+        <div class="dashboard-chart-total"><strong>@rupiah($salesPeriodTotal)</strong><span>Total penjualan</span></div>
+        @php
+            $chartMaximum = max(1, (float) $salesChart->max('value'));
+            $chartPoints = $salesChart->values()->map(fn ($point, $index) => round(34 + ($index / max(1, $salesChart->count() - 1)) * 932, 1).','.round(190 - (($point['value'] / $chartMaximum) * 160), 1))->implode(' ');
+        @endphp
+        <div class="dashboard-chart-wrap" wire:key="sales-chart-{{ $salesPeriod }}">
+            <svg class="dashboard-sales-chart" viewBox="0 0 1000 220" role="img" aria-label="Grafik penjualan {{ $salesPeriod }} hari terakhir">
+                <defs><linearGradient id="sales-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#7c3aed" stop-opacity=".22"/><stop offset="100%" stop-color="#7c3aed" stop-opacity="0"/></linearGradient></defs>
+                <path class="dashboard-chart-area" d="M {{ $chartPoints }} L 966 205 L 34 205 Z"/>
+                <polyline class="dashboard-chart-line" points="{{ $chartPoints }}"/>
+                @foreach($salesChart as $point)
+                    <circle cx="{{ 34 + ($loop->index / max(1, $salesChart->count() - 1)) * 932 }}" cy="{{ 190 - (($point['value'] / $chartMaximum) * 160) }}" r="3.5" class="dashboard-chart-dot"><title>{{ $point['label'] }} · @rupiah($point['value'])</title></circle>
+                @endforeach
+            </svg>
+            <div class="dashboard-chart-axis"><span>{{ $salesChart->first()['label'] ?? '' }}</span><span>{{ $salesChart[(int) floor($salesChart->count() / 2)]['label'] ?? '' }}</span><span>{{ $salesChart->last()['label'] ?? '' }}</span></div>
+        </div>
+    </section>
+
+    <section class="catalog-panel dashboard-panel dashboard-orders">
+        <div class="catalog-panel-heading"><div><h2>Aktivitas terbaru</h2><p>Penambahan barang, kategori, dan perubahan stok.</p></div></div>
+        <div class="dashboard-order-list">
+            @forelse($recentActivities as $index => $activity)
+                <div class="dashboard-order-row" wire:key="dashboard-activity-{{ $index }}"><span><strong>{{ $activity['title'] }}</strong><small>{{ $activity['occurred_at']->timezone('Asia/Jakarta')->format('d/m/Y H:i') }} · {{ $activity['detail'] }}</small></span><span class="dashboard-activity-tag">{{ $activity['type'] }}</span></div>
+            @empty
+                <p class="empty-state">Belum ada aktivitas.</p>
+            @endforelse
         </div>
     </section>
 
@@ -118,10 +147,10 @@
         </section>
 
         <section class="catalog-panel dashboard-panel">
-            <div class="catalog-panel-heading"><div><h2>Stok minimum</h2><p>Barang yang perlu diperiksa.</p></div><a class="text-link" href="{{ route('inventory.index') }}">Inventaris <span aria-hidden="true">→</span></a></div>
+            <div class="catalog-panel-heading"><div><h2>Barang stok menipis</h2><p>Barang yang perlu diperiksa.</p></div><a class="text-link" href="{{ route('inventory.index') }}">Lihat Semua <span aria-hidden="true">→</span></a></div>
             <div class="low-stock-list">
                 @forelse($lowStock as $level)
-                    <div class="low-stock-row" wire:key="low-stock-{{ $level->id }}"><span><strong>{{ $level->product->name }}</strong><small>{{ $level->product->sku }}</small></span><b>@quantity($level->quantity) / @quantity($level->product->minimum_stock) {{ $level->product->pricing_method === 'weight' ? 'kg' : $level->product->unit->abbreviation }}</b></div>
+                    <div class="low-stock-row" wire:key="low-stock-{{ $level->id }}"><span><strong>{{ $level->product->name }}</strong><small>{{ $level->product->sku }} · {{ $level->unit->name }}</small></span><b>@quantity($level->stock) / @quantity($level->minimum_stock) {{ $level->unit->abbreviation }}</b></div>
                 @empty
                     <p class="empty-state">Tidak ada stok minimum.</p>
                 @endforelse
@@ -150,4 +179,6 @@
             @endforelse
         </div>
     </section>
+
+    <section class="dashboard-identity-banner"><span class="dashboard-identity-mark" aria-hidden="true">GJS</span><div><strong>Gunawan Jaya Steel</strong><p>Membangun Bersama, Lebih Kuat.</p></div></section>
 </div>

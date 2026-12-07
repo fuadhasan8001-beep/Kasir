@@ -83,8 +83,12 @@ class ManageProducts extends Component
     #[On('product-categories-updated')]
     public function refreshProductCategories(): void {}
 
-    public function updatedProductOptions(mixed $value, string $key): void
+    public function updatedProductOptions(mixed $value, ?string $key): void
     {
+        if ($key === null) {
+            return;
+        }
+
         $segments = explode('.', $key);
         if (($segments[1] ?? null) === 'stock') {
             $optionId = $this->productOptions[(int) $segments[0]]['id'] ?? null;
@@ -94,8 +98,12 @@ class ManageProducts extends Component
         }
     }
 
-    public function updatedVariants(mixed $value, string $key): void
+    public function updatedVariants(mixed $value, ?string $key): void
     {
+        if ($key === null) {
+            return;
+        }
+
         $segments = explode('.', $key);
         if (($segments[1] ?? null) === 'options' && ($segments[3] ?? null) === 'stock') {
             $optionId = $this->variants[(int) $segments[0]]['options'][(int) $segments[2]]['id'] ?? null;
@@ -167,7 +175,7 @@ class ManageProducts extends Component
 
     public function addProductOption(): void
     {
-        $this->productOptions[] = ['id' => null, 'unit_id' => '', 'price' => '', 'stock' => '0'];
+        $this->productOptions[] = ['id' => null, 'unit_id' => '', 'price' => '', 'stock' => '0', 'minimum_stock' => '0'];
     }
 
     public function removeProductOption(int $index): void
@@ -218,7 +226,6 @@ class ManageProducts extends Component
     public function save(): void
     {
         $this->normalizeProductOptionAmounts();
-
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:180'],
             'categoryId' => ['required', 'integer', Rule::exists('categories', 'id')],
@@ -235,6 +242,7 @@ class ManageProducts extends Component
             'productOptions.*.unit_id' => ['nullable', 'integer', 'exists:units,id'],
             'productOptions.*.price' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
             'productOptions.*.stock' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:999999999999.999'],
+            'productOptions.*.minimum_stock' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:999999999999.999'],
             'variants' => ['array', 'max:100'],
             'variants.*.id' => ['nullable', 'integer'],
             'variants.*.name' => ['nullable', 'string', 'max:180'],
@@ -249,6 +257,7 @@ class ManageProducts extends Component
             'variants.*.options.*.unit_id' => ['nullable', 'integer', 'exists:units,id'],
             'variants.*.options.*.price' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
             'variants.*.options.*.stock' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:999999999999.999'],
+            'variants.*.options.*.minimum_stock' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:999999999999.999'],
         ], [
             'name.required' => 'Nama barang wajib diisi.',
             'photo.image' => 'File harus berupa gambar.',
@@ -277,6 +286,9 @@ class ManageProducts extends Component
                     throw ValidationException::withMessages(['productOptions' => 'Tambahkan satuan terlebih dahulu.']);
                 }
 
+                $defaultUnitMinimumStock = collect($validated['productOptions'] ?? [])
+                    ->first(fn (array $option): bool => (int) ($option['unit_id'] ?? 0) === $defaultUnitId)['minimum_stock'] ?? 0;
+
                 $product = $this->editingProductId
                     ? Product::query()->lockForUpdate()->findOrFail($this->editingProductId)
                     : new Product;
@@ -301,7 +313,7 @@ class ManageProducts extends Component
                     'type' => $validated['type'] ?: null,
                     'purchase_price' => 0,
                     'selling_price' => 0,
-                    'minimum_stock' => 0,
+                    'minimum_stock' => $defaultUnitMinimumStock,
                     'is_active' => true,
                 ])->save();
 
@@ -414,6 +426,7 @@ class ManageProducts extends Component
             $attributes = [
                 'product_variant_id' => $variant?->id,
                 'price' => filled($optionData['price'] ?? null) ? $optionData['price'] : null,
+                'minimum_stock' => $optionData['minimum_stock'] ?? 0,
             ];
             if ($isStockEdited) {
                 $attributes['stock'] = $submittedStock;
@@ -452,7 +465,7 @@ class ManageProducts extends Component
         }
     }
 
-    /** @return array{id: ?int, unit_id: int, price: string, stock: string} */
+    /** @return array{id: ?int, unit_id: int, price: string, stock: string, minimum_stock: string} */
     private function optionInput(ProductUnitOption $option): array
     {
         $this->initialStocks[$option->id] = (string) $option->stock;
@@ -462,6 +475,7 @@ class ManageProducts extends Component
             'unit_id' => $option->unit_id,
             'price' => $option->price !== null ? $this->formatAmount($option->price, 2) : '',
             'stock' => $this->formatAmount($option->stock, 3),
+            'minimum_stock' => $this->formatAmount($option->minimum_stock, 3),
         ];
     }
 
@@ -470,12 +484,14 @@ class ManageProducts extends Component
         foreach ($this->productOptions as $index => $option) {
             $this->productOptions[$index]['price'] = $this->normalizeAmount($option['price'] ?? null);
             $this->productOptions[$index]['stock'] = $this->normalizeAmount($option['stock'] ?? null);
+            $this->productOptions[$index]['minimum_stock'] = $this->normalizeAmount($option['minimum_stock'] ?? null);
         }
 
         foreach ($this->variants as $variantIndex => $variant) {
             foreach ($variant['options'] ?? [] as $optionIndex => $option) {
                 $this->variants[$variantIndex]['options'][$optionIndex]['price'] = $this->normalizeAmount($option['price'] ?? null);
                 $this->variants[$variantIndex]['options'][$optionIndex]['stock'] = $this->normalizeAmount($option['stock'] ?? null);
+                $this->variants[$variantIndex]['options'][$optionIndex]['minimum_stock'] = $this->normalizeAmount($option['minimum_stock'] ?? null);
             }
         }
     }
@@ -542,12 +558,14 @@ class ManageProducts extends Component
 
     public function render(): View
     {
+        $units = Unit::query()->where('is_active', true)->orderBy('name')->get();
+
         return view('livewire.products.manage-products', [
             'products' => Product::query()->with(['brand', 'category'])
                 ->when($this->search, fn (Builder $query) => $query->where(fn (Builder $query) => $query
                     ->where('name', 'like', '%'.$this->search.'%')->orWhere('sku', 'like', '%'.$this->search.'%')))
                 ->orderBy('name')->paginate(18),
-            'units' => Unit::query()->where('is_active', true)->orderBy('name')->get(),
+            'units' => $units,
             'categories' => Category::query()->orderBy('name')->get(),
             'detailsProduct' => $this->detailsProductId
                 ? Product::query()->with(['brand', 'category', 'unitOptions' => fn (HasMany $query) => $query->whereNull('product_variant_id')->with('unit')])->find($this->detailsProductId)
