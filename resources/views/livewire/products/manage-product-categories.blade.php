@@ -11,7 +11,7 @@
 
         <section class="catalog-panel category-list-panel" aria-labelledby="product-category-list-heading">
             <div class="catalog-panel-heading"><div><h2 id="product-category-list-heading">Daftar kategori</h2><p>Pilih ubah untuk memperbarui nama kategori.</p></div><span class="category-count">{{ $categories->count() }} kategori</span></div>
-            <div class="overflow-x-auto"><table class="catalog-table"><thead><tr><th>Nama kategori</th><th>Barang</th><th class="text-right">Tindakan</th></tr></thead><tbody>
+            <div class="category-table-scroll"><table class="catalog-table"><thead><tr><th>Nama kategori</th><th>Jumlah</th><th class="text-right">Tindakan</th></tr></thead><tbody>
                 @forelse($categories as $category)
                     <tr wire:key="product-category-{{ $category->id }}"><td class="font-medium text-neutral-900">{{ $category->name }}</td><td>{{ $category->products_count }}</td><td><div class="flex justify-end"><button class="button-secondary button-small" wire:click="edit({{ $category->id }})" type="button">Ubah</button></div></td></tr>
                 @empty

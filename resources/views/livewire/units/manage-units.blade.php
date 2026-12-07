@@ -9,9 +9,8 @@
             </form>
         </section>
         <section class="catalog-panel">
-            <div class="catalog-panel-heading"><div><h2>Daftar satuan</h2><p>Satuan yang masih terhubung dengan data barang tidak dapat dihapus.</p></div></div>
-            <input class="catalog-input mb-4" wire:model.live.debounce.300ms="search" type="search" placeholder="Cari nama satuan...">
-            <div class="overflow-x-auto"><table class="catalog-table"><thead><tr><th>Nama satuan</th><th class="text-right">Tindakan</th></tr></thead><tbody>
+            <div class="catalog-panel-heading"><div><h2>Daftar satuan</h2><p>Satuan yang masih terhubung dengan data barang tidak dapat dihapus.</p></div><span class="category-count">{{ $units->total() }} satuan</span></div>
+            <div class="unit-table-scroll"><table class="catalog-table"><thead><tr><th>Nama satuan</th><th class="text-right">Tindakan</th></tr></thead><tbody>
                 @forelse ($units as $unit)
                     <tr wire:key="unit-{{ $unit->id }}"><td class="font-medium text-neutral-900">{{ $unit->name }}</td><td><div class="flex justify-end gap-2"><button class="button-secondary button-small" wire:click="edit({{ $unit->id }})" type="button">Ubah</button><button class="button-danger button-small" wire:click="delete({{ $unit->id }})" wire:confirm="Hapus satuan {{ $unit->name }}?" type="button">Hapus</button></div></td></tr>
                 @empty

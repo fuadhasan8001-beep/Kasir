@@ -146,7 +146,9 @@ class PointOfSale extends Component
         $reservedQuantity = collect($this->cart)->where('unit_option_id', $option->id)->sum(fn (array $item): float => (float) $item['quantity']);
 
         if ($requestedQuantity + $reservedQuantity > (float) $option->stock) {
-            throw ValidationException::withMessages(['quantity' => 'Stok tersedia hanya '.$option->stock.' '.$option->unit->name.'.']);
+            $availableStock = rtrim(rtrim(number_format((float) $option->stock, 3, ',', '.'), '0'), ',');
+
+            throw ValidationException::withMessages(['quantity' => 'Stok tersedia hanya '.$availableStock.' '.$option->unit->abbreviation.'.']);
         }
 
         $specifications = $variant ? $this->variantSnapshot($variant) : [];

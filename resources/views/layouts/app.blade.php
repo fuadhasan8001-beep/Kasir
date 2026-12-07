@@ -211,7 +211,6 @@
                     @endif
                 </div>
                 <div class="desktop-topbar-meta">
-                    <span class="system-status"><span class="status-dot"></span> Sistem siap</span>
                     <span class="date-label">{{ now()->timezone('Asia/Jakarta')->translatedFormat('l, d F Y') }}</span>
                     <a class="topbar-account" href="{{ route('profile.edit') }}" aria-label="Buka profil {{ auth()->user()->name }}">
                         <span class="avatar">{{ strtoupper(substr(auth()->user()->name, 0, 1)) }}</span>

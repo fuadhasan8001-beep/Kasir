@@ -11,7 +11,7 @@
             @forelse($products as $product)
                 <button class="cashier-product-card" wire:key="cashier-product-{{ $product->id }}" wire:click="addProduct({{ $product->id }})" type="button" aria-label="Pilih {{ $product->name }}">
                     <img src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $product->name }}" loading="lazy">
-                    <div class="cashier-product-copy"><strong>{{ $product->name }}</strong><small>Kategori · {{ $product->category?->name ?? 'Tanpa kategori' }}</small><small>{{ $product->brand?->name ?? $product->sku }}</small>
+                    <div class="cashier-product-copy"><strong class="cashier-product-name">{{ $product->name }}</strong><small class="cashier-product-brand">{{ $product->brand?->name ?? 'Tanpa merek' }}</small><small class="cashier-product-category">Kategori · {{ $product->category?->name ?? 'Tanpa kategori' }}</small>
                         @php($cashierCardSpecs = collect(['Panjang' => $product->length, 'Lebar' => $product->width, 'Tinggi' => $product->height, 'Diameter' => $product->diameter, 'Bentuk' => $product->shape, 'Tipe' => $product->type])->filter())
                         @if($cashierCardSpecs->isNotEmpty())<p>@foreach($cashierCardSpecs as $label => $value){{ $label }} {{ $value }}@if(!$loop->last)<span aria-hidden="true"> · </span>@endif @endforeach</p>@endif
                     </div>

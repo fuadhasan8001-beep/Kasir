@@ -39,7 +39,15 @@
                                                 @if($item->specifications)<small>{{ collect($item->specifications)->map(fn ($value, $key) => $key.': '.$value)->implode(' · ') }}</small>@endif
                                                 @if($item->notes)<small>Catatan: {{ $item->notes }}</small>@endif
                                             </div>
-                                            <span class="sale-line-quantity">@if($item->pricing_basis === 'weight')@quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif · @rupiah($item->unit_price) / {{ $item->unit_name }}</span>
+                                            <div class="sale-line-quantity">
+                                                @if($item->pricing_basis === 'weight')
+                                                    <span>Berat: @quantity($item->actual_weight) kg</span>
+                                                @else
+                                                    <span>Jumlah: @quantity($item->quantity) {{ $item->unit_name }}</span>
+                                                    @if($item->actual_weight)<span>Stok terpakai: @quantity($item->actual_weight) kg</span>@endif
+                                                @endif
+                                                <span>Harga satuan: @rupiah($item->unit_price) / {{ $item->unit_name }}</span>
+                                            </div>
                                             <strong class="sale-line-total">@rupiah($item->line_total)</strong>
                                         </article>
                                     @endforeach
@@ -68,7 +76,7 @@
                                 <hr>
                                 @foreach($sale->items as $item)
                                     <div class="receipt-print-item">
-                                        <span><strong>{{ $item->product_name }}</strong><br>@if($item->pricing_basis === 'weight')Berat @quantity($item->actual_weight) kg @else@quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif × @rupiah($item->unit_price)</span>
+                                        <span><strong>{{ $item->product_name }}</strong><br>@if($item->pricing_basis === 'weight')Berat @quantity($item->actual_weight) kg @elseJumlah @quantity($item->quantity) {{ $item->unit_name }}@if($item->actual_weight) · stok @quantity($item->actual_weight) kg @endif @endif<br>Harga satuan @rupiah($item->unit_price) / {{ $item->unit_name }}</span>
                                         <b>@rupiah($item->line_total)</b>
                                     </div>
                                     @if($item->specifications)<p class="receipt-print-note">{{ collect($item->specifications)->map(fn ($value, $key) => $key.': '.$value)->implode(' · ') }}</p>@endif
