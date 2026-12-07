@@ -10,11 +10,14 @@ use App\Models\CustomOrderStatusHistory;
 use App\Models\InventoryLevel;
 use App\Models\Product;
 use App\Models\ProductSpecification;
+use App\Models\ProductUnitOption;
 use App\Models\ProductVariant;
 use App\Models\Sale;
 use App\Models\StockMovement;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -41,6 +44,10 @@ class ManageCustomOrders extends Component
     public string $orderDate = '';
 
     public ?int $productId = null;
+
+    public ?int $variantId = null;
+
+    public ?int $unitOptionId = null;
 
     public string $specifications = '';
 
@@ -73,6 +80,9 @@ class ManageCustomOrders extends Component
     /** @var array<int, array<string, mixed>> */
     public array $orderItems = [];
 
+    /** @var array<int, string> */
+    public array $selectedOrderItemKeys = [];
+
     /** @var array<int, array{actual_weight: string, agreed_price: string}> */
     public array $itemChanges = [];
 
@@ -85,6 +95,8 @@ class ManageCustomOrders extends Component
     public string $cancellationReason = '';
 
     public ?int $expandedOrderId = null;
+
+    public bool $showProductDetails = false;
 
     public ?int $paymentOrderId = null;
 
@@ -111,9 +123,17 @@ class ManageCustomOrders extends Component
         $this->resetPage();
     }
 
+    public function updatedSelectedOrderItemKeys(): void
+    {
+        $this->selectedOrderItemKeys = array_values(array_intersect(
+            $this->selectedOrderItemKeys,
+            array_column($this->orderItems, 'key'),
+        ));
+    }
+
     public function updatedProductId(): void
     {
-        $this->reset(['specifications', 'diameter', 'shape', 'estimatedWeight', 'agreedPrice', 'sizePresetId', 'diameterPresetId']);
+        $this->reset(['specifications', 'diameter', 'shape', 'estimatedWeight', 'agreedPrice', 'sizePresetId', 'diameterPresetId', 'unitOptionId', 'variantId']);
         $this->specificationInputs = [];
         $this->customSpecificationInputs = [];
         $this->quantity = '1';
@@ -140,6 +160,79 @@ class ManageCustomOrders extends Component
 
         $this->productId = $productId;
         $this->updatedProductId();
+        $this->showProductDetails = true;
+    }
+
+    public function selectUnitOption(int $unitOptionId): void
+    {
+        $unitOption = ProductUnitOption::query()
+            ->with('unit')
+            ->where('product_id', $this->productId)
+            ->where('product_variant_id', $this->variantId)
+            ->whereNotNull('price')
+            ->findOrFail($unitOptionId);
+
+        $this->unitOptionId = $unitOption->id;
+        $this->agreedPrice = (string) $unitOption->price;
+        $product = Product::query()->select(['id', 'pricing_method'])->findOrFail($this->productId);
+        $unitDescription = mb_strtolower($unitOption->unit->name.' '.$unitOption->unit->abbreviation);
+        $this->priceBasis = $product->pricing_method === 'weight' || str_contains($unitDescription, 'kg') || str_contains($unitDescription, 'kilogram')
+            ? 'weight'
+            : 'unit';
+        $this->quantity = '1';
+        $this->estimatedWeight = '';
+        $this->resetValidation();
+    }
+
+    public function selectOrderVariant(int $variantId): void
+    {
+        $variant = ProductVariant::query()
+            ->with('product.category.specifications')
+            ->where('product_id', $this->productId)
+            ->where('is_active', true)
+            ->findOrFail($variantId);
+
+        $this->variantId = $variant->id;
+        $this->unitOptionId = null;
+        $this->specificationInputs = collect($variant->specifications ?? [])
+            ->mapWithKeys(fn ($value, $key): array => [Str::snake($key) => (string) $value])
+            ->all();
+        $variantFields = [
+            'panjang' => $variant->length,
+            'lebar' => $variant->width,
+            'tinggi' => $variant->height,
+            'bentuk' => $variant->shape,
+            'diameter_besi' => $variant->diameter,
+            'tipe' => $variant->type,
+        ];
+        foreach ($variantFields as $key => $value) {
+            if (filled($value)) {
+                $this->specificationInputs[$key] = (string) $value;
+            }
+        }
+        foreach ($variant->product->category->specifications as $specification) {
+            $normalizedKey = Str::snake(Str::lower($specification->key));
+            if (filled($this->specificationInputs[$normalizedKey] ?? null)) {
+                $this->specificationInputs[$specification->key] = $this->specificationInputs[$normalizedKey];
+            }
+        }
+        $this->quantity = '1';
+        $this->estimatedWeight = '';
+        $this->resetValidation();
+    }
+
+    public function closeProductDetails(): void
+    {
+        $this->showProductDetails = false;
+        $this->reset([
+            'productId', 'variantId', 'unitOptionId', 'specifications', 'diameter', 'shape', 'estimatedWeight', 'agreedPrice', 'notes',
+            'sizePresetId', 'diameterPresetId',
+        ]);
+        $this->specificationInputs = [];
+        $this->customSpecificationInputs = [];
+        $this->quantity = '1';
+        $this->priceBasis = 'unit';
+        $this->resetValidation();
     }
 
     public function updatedSpecificationInputs(): void
@@ -242,6 +335,8 @@ class ManageCustomOrders extends Component
     {
         $validated = $this->validate([
             'productId' => ['required', 'integer', 'exists:products,id'],
+            'variantId' => ['nullable', 'integer', 'exists:product_variants,id'],
+            'unitOptionId' => ['required', 'integer', 'exists:product_unit_options,id'],
             'quantity' => ['required', 'numeric', 'decimal:0,3', 'gt:0', 'max:999999999'],
             'estimatedWeight' => ['nullable', 'numeric', 'decimal:0,3', 'gt:0', 'max:999999999'],
             'priceBasis' => ['required', Rule::in(['weight', 'unit', 'fixed'])],
@@ -259,11 +354,23 @@ class ManageCustomOrders extends Component
         ]);
 
         $product = Product::query()->with(['unit', 'category.specifications', 'variants'])->where('is_active', true)->findOrFail($validated['productId']);
+        if ($product->variants()->where('is_active', true)->exists() && $this->variantId === null) {
+            throw ValidationException::withMessages(['variantId' => 'Pilih variasi barang terlebih dahulu.']);
+        }
+        $variant = $this->variantId !== null
+            ? $product->variants()->where('is_active', true)->findOrFail($this->variantId)
+            : null;
+        $unitOption = ProductUnitOption::query()
+            ->with('unit')
+            ->where('product_id', $product->id)
+            ->where('product_variant_id', $variant?->id)
+            ->whereNotNull('price')
+            ->findOrFail($validated['unitOptionId']);
         $specificationData = $this->normalizeOrderSpecifications($product->category->specifications);
         $dimensionSets = $this->dimensionSetsForCategory($product->category);
-        $usesDiameterPrices = $this->hasConfiguredDiameterPrices($product->category);
+        $usesDiameterPrices = $variant === null && $this->hasConfiguredDiameterPrices($product->category);
 
-        if ($this->hasConfiguredSizeOptions($product->category) && ! str_starts_with($this->sizePresetId, 'dimension:') && $this->sizePresetId !== '__custom__') {
+        if ($variant === null && $this->hasConfiguredSizeOptions($product->category) && ! str_starts_with($this->sizePresetId, 'dimension:') && $this->sizePresetId !== '__custom__') {
             throw ValidationException::withMessages(['sizePresetId' => 'Pilih ukuran barang terlebih dahulu.']);
         }
 
@@ -295,8 +402,7 @@ class ManageCustomOrders extends Component
             }
         }
 
-        $matchedVariant = $this->findMatchingOrderVariant($product->variants, $specificationData['values']);
-        $price = $matchedVariant !== null ? (float) $matchedVariant->selling_price : (float) $product->selling_price;
+        $price = (float) $unitOption->price;
         $priceBasis = $product->pricing_method === 'weight' || $usesDiameterPrices ? 'weight' : $validated['priceBasis'];
 
         if ($usesDiameterPrices) {
@@ -307,12 +413,6 @@ class ManageCustomOrders extends Component
             }
 
             $price = (float) $dimensionSet['price'];
-        } elseif ($matchedVariant !== null) {
-            $price = (float) $matchedVariant->selling_price;
-        } elseif ($product->variants->where('is_active', true)->isNotEmpty() && $specificationData['custom_keys'] === []) {
-            throw ValidationException::withMessages(['specificationInputs' => 'Harga variasi untuk pilihan ini belum diatur.']);
-        } elseif (filled($validated['agreedPrice'])) {
-            $price = (float) $validated['agreedPrice'];
         }
 
         $weight = filled($validated['estimatedWeight']) ? (float) $validated['estimatedWeight'] : null;
@@ -329,21 +429,24 @@ class ManageCustomOrders extends Component
             default => $price,
         };
 
-        $labels = $specificationData['labels'];
+        $labels = $variant !== null
+            ? array_merge($specificationData['labels'], $this->orderVariantSnapshot($variant))
+            : $specificationData['labels'];
         if (filled($validated['specifications'])) {
             $labels['Rincian'] = trim($validated['specifications']);
         }
 
-        $diameter = $specificationData['values']['diameter_besi'] ?? null;
-        $shape = $specificationData['values']['bentuk'] ?? null;
+        $diameter = $variant?->diameter ?: ($specificationData['values']['diameter_besi'] ?? null);
+        $shape = $variant?->shape ?: ($specificationData['values']['bentuk'] ?? null);
 
         $this->orderItems[] = [
             'key' => (string) Str::uuid(),
+            'added_at' => now('Asia/Jakarta')->toIso8601String(),
             'product_id' => $product->id,
             'product_name' => $product->name,
             'quantity' => (float) $validated['quantity'],
             'stock_basis' => $product->pricing_method === 'weight' ? 'weight' : 'unit',
-            'stock_unit' => $product->pricing_method === 'weight' ? 'kg' : $product->unit->abbreviation,
+            'stock_unit' => $unitOption->unit->abbreviation,
             'estimated_weight' => $weight,
             'actual_weight' => null,
             'price_basis' => $priceBasis,
@@ -354,32 +457,90 @@ class ManageCustomOrders extends Component
             'shape' => $shape,
             'notes' => $validated['notes'] ?: null,
         ];
+        $this->selectedOrderItemKeys[] = $this->orderItems[array_key_last($this->orderItems)]['key'];
 
-        $this->reset(['productId', 'specifications', 'diameter', 'shape', 'estimatedWeight', 'agreedPrice', 'notes', 'sizePresetId', 'diameterPresetId']);
+        $this->reset(['productId', 'variantId', 'unitOptionId', 'specifications', 'diameter', 'shape', 'estimatedWeight', 'agreedPrice', 'notes', 'sizePresetId', 'diameterPresetId']);
         $this->specificationInputs = [];
         $this->customSpecificationInputs = [];
         $this->quantity = '1';
         $this->priceBasis = 'unit';
+        $this->showProductDetails = false;
         $this->resetValidation();
+    }
+
+    public function addSelectedToOrderCart(): void
+    {
+        $product = $this->productId !== null
+            ? Product::query()->where('is_active', true)->find($this->productId)
+            : null;
+
+        if ($product?->variants()->where('is_active', true)->exists() && $this->variantId === null) {
+            $this->addError('variantId', 'Pilih variasi barang terlebih dahulu.');
+
+            return;
+        }
+
+        if (count($this->orderItems) >= 50) {
+            $this->addError('orderItems', 'Keranjang pesanan maksimal 50 jenis barang.');
+
+            return;
+        }
+
+        $this->appendOrderItem();
+    }
+
+    public function updateOrderItemQuantity(string $key, mixed $quantity): void
+    {
+        $validated = Validator::make(['quantity' => $quantity], [
+            'quantity' => ['required', 'numeric', 'decimal:0,3', 'gt:0', 'max:999999999'],
+        ])->validate();
+
+        foreach ($this->orderItems as &$item) {
+            if ($item['key'] !== $key) {
+                continue;
+            }
+
+            if ($item['price_basis'] === 'weight') {
+                $item['estimated_weight'] = (float) $validated['quantity'];
+                $item['total_price'] = round((float) $item['estimated_weight'] * (float) $item['agreed_price'], 2);
+            } else {
+                $item['quantity'] = (float) $validated['quantity'];
+                $item['total_price'] = $item['price_basis'] === 'unit'
+                    ? round((float) $item['quantity'] * (float) $item['agreed_price'], 2)
+                    : (float) $item['agreed_price'];
+            }
+
+            break;
+        }
+        unset($item);
     }
 
     public function removeOrderItem(string $key): void
     {
         $this->orderItems = array_values(array_filter($this->orderItems, fn (array $item): bool => $item['key'] !== $key));
+        $this->selectedOrderItemKeys = array_values(array_filter($this->selectedOrderItemKeys, fn (string $selectedKey): bool => $selectedKey !== $key));
+    }
+
+    public function toggleOrderDateSelection(string $date): void
+    {
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return;
+        }
+
+        $dateKeys = collect($this->orderItems)
+            ->filter(fn (array $item): bool => Carbon::parse($item['added_at'] ?? now('Asia/Jakarta'))->timezone('Asia/Jakarta')->toDateString() === $date)
+            ->pluck('key')
+            ->all();
+        $allSelected = $dateKeys !== [] && count(array_intersect($dateKeys, $this->selectedOrderItemKeys)) === count($dateKeys);
+
+        $this->selectedOrderItemKeys = $allSelected
+            ? array_values(array_diff($this->selectedOrderItemKeys, $dateKeys))
+            : array_values(array_unique([...$this->selectedOrderItemKeys, ...$dateKeys]));
     }
 
     public function createOrder(): void
     {
-        if ($this->productId !== null) {
-            $existingItemCount = count($this->orderItems);
-            $this->appendOrderItem();
-
-            if (count($this->orderItems) === $existingItemCount) {
-                return;
-            }
-        }
-
-        if ($this->orderItems === []) {
+        if ($this->orderItems === [] || $this->selectedOrderItemKeys === []) {
             $this->addError('orderItems', 'Pilih barang yang akan dimasukkan ke pesanan.');
 
             return;
@@ -392,6 +553,7 @@ class ManageCustomOrders extends Component
             'estimatedCompletionDate' => ['nullable', 'date', 'after_or_equal:orderDate'],
             'orderItems' => ['required', 'array', 'min:1', 'max:50'],
             'orderItems.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'orderItems.*.key' => ['required', 'string', 'max:64'],
             'orderItems.*.quantity' => ['required', 'numeric', 'decimal:0,3', 'gt:0', 'max:999999999'],
             'orderItems.*.stock_basis' => ['required', Rule::in(['unit', 'weight'])],
             'orderItems.*.stock_unit' => ['required', 'string', 'max:32'],
@@ -409,6 +571,11 @@ class ManageCustomOrders extends Component
             'orderDate.before_or_equal' => 'Tanggal pemesanan tidak boleh di masa depan.',
             'estimatedCompletionDate.after_or_equal' => 'Jadwal pengambilan tidak boleh sebelum tanggal pemesanan.',
         ]);
+        $selectedOrderItemKeys = $this->selectedOrderItemKeys;
+        $validated['orderItems'] = array_values(array_filter(
+            $validated['orderItems'],
+            fn (array $item): bool => in_array($item['key'], $selectedOrderItemKeys, true),
+        ));
 
         $order = DB::transaction(function () use ($validated): CustomOrder {
             $existingOrder = CustomOrder::query()->where('request_key', $validated['createToken'])->first();
@@ -495,7 +662,13 @@ class ManageCustomOrders extends Component
             return $order;
         });
 
+        $remainingOrderItems = array_values(array_filter(
+            $this->orderItems,
+            fn (array $item): bool => ! in_array($item['key'], $selectedOrderItemKeys, true),
+        ));
         $this->resetForm();
+        $this->orderItems = $remainingOrderItems;
+        $this->selectedOrderItemKeys = [];
         session()->flash('status', 'Pesanan '.$order->order_number.' berhasil dicatat.');
     }
 
@@ -509,8 +682,8 @@ class ManageCustomOrders extends Component
     {
         $order = CustomOrder::query()->with('items')->findOrFail($orderId);
 
-        if ($order->status !== 'ready') {
-            throw ValidationException::withMessages(['orderStatus' => 'Pembayaran hanya dapat diproses untuk pesanan yang siap diambil.']);
+        if (! in_array($order->status, ['pending', 'producing', 'made', 'ready'], true)) {
+            throw ValidationException::withMessages(['orderStatus' => 'Pembayaran hanya dapat diproses untuk pesanan yang masih aktif.']);
         }
 
         $this->expandedOrderId = $order->id;
@@ -544,8 +717,8 @@ class ManageCustomOrders extends Component
 
             $order = CustomOrder::query()->with('items')->lockForUpdate()->findOrFail($this->paymentOrderId);
 
-            if ($order->status !== 'ready') {
-                throw ValidationException::withMessages(['orderStatus' => 'Pesanan ini sudah diproses atau belum siap diambil.']);
+            if (! in_array($order->status, ['pending', 'producing', 'made', 'ready'], true)) {
+                throw ValidationException::withMessages(['orderStatus' => 'Pesanan ini sudah diproses atau tidak lagi aktif.']);
             }
 
             $total = 0.0;
@@ -555,7 +728,7 @@ class ManageCustomOrders extends Component
                 $changes = $validated['itemChanges'][$item->id] ?? [];
                 $actualWeight = filled($changes['actual_weight'] ?? null)
                     ? (float) $changes['actual_weight']
-                    : ($item->actual_weight !== null ? (float) $item->actual_weight : null);
+                    : ($item->actual_weight !== null ? (float) $item->actual_weight : ($item->estimated_weight !== null ? (float) $item->estimated_weight : null));
                 $price = filled($changes['agreed_price'] ?? null)
                     ? (float) $changes['agreed_price']
                     : ($item->agreed_price !== null ? (float) $item->agreed_price : null);
@@ -690,13 +863,14 @@ class ManageCustomOrders extends Component
             }
 
             $firstItem = $order->items->first();
+            $fromStatus = $order->status;
             $order->fill([
                 'status' => 'delivered',
                 'actual_weight' => $firstItem?->actual_weight,
                 'agreed_price' => $firstItem?->agreed_price ?? 0,
                 'total_price' => $total,
             ])->save();
-            $this->recordStatus($order, 'ready', 'delivered', 'Pembayaran tunai diterima. Transaksi '.$sale->invoice_number.'.');
+            $this->recordStatus($order, $fromStatus, 'delivered', 'Pembayaran tunai diterima. Transaksi '.$sale->invoice_number.'.');
 
             CustomOrderPayment::create([
                 'custom_order_id' => $order->id,
@@ -718,7 +892,8 @@ class ManageCustomOrders extends Component
         $this->amountReceived = '';
         $this->paymentToken = (string) Str::uuid();
         $this->itemChanges = [];
-        session()->flash('status', 'Pesanan selesai dibayar tunai. Transaksi '.$result->invoice_number.' tersimpan di riwayat penjualan.');
+        session()->flash('status', 'Pesanan lunas. Transaksi '.$result->invoice_number.' tercatat di daftar Pesanan dan Transaksi.');
+        $this->redirectRoute('orders.custom');
     }
 
     public function closePayment(): void
@@ -745,10 +920,6 @@ class ManageCustomOrders extends Component
                 throw ValidationException::withMessages(['orderStatus' => 'Perubahan status pesanan ini tidak diizinkan.']);
             }
 
-            if ($toStatus === 'canceled' && blank($this->cancellationReason)) {
-                throw ValidationException::withMessages(['cancellationReason' => 'Alasan pembatalan wajib diisi.']);
-            }
-
             if ($toStatus === 'canceled' && mb_strlen(trim($this->cancellationReason)) > 1000) {
                 throw ValidationException::withMessages(['cancellationReason' => 'Alasan pembatalan maksimal 1.000 karakter.']);
             }
@@ -768,7 +939,7 @@ class ManageCustomOrders extends Component
             $fromStatus = $order->status;
             $order->status = $toStatus;
             $order->save();
-            $reason = $toStatus === 'canceled' ? trim($this->cancellationReason) : null;
+            $reason = $toStatus === 'canceled' && filled($this->cancellationReason) ? trim($this->cancellationReason) : null;
             $this->recordStatus($order, $fromStatus, $toStatus, $reason);
         });
 
@@ -821,8 +992,16 @@ class ManageCustomOrders extends Component
     public function render(): View
     {
         $selectedProduct = $this->productId
-            ? Product::query()->with(['unit', 'category.specifications', 'variants', 'inventoryLevels'])->where('is_active', true)->find($this->productId)
+            ? Product::query()->with(['brand', 'unit', 'category.specifications', 'variants' => fn ($query) => $query->where('is_active', true)->with('unitOptions.unit', 'unitOptions.variant'), 'inventoryLevels', 'unitOptions.unit', 'unitOptions.variant'])->where('is_active', true)->find($this->productId)
             : null;
+        $selectedVariant = $selectedProduct?->variants->firstWhere('id', $this->variantId);
+        $selectedOrderOptions = $selectedProduct?->variants->isNotEmpty()
+            ? ($selectedVariant?->unitOptions ?? collect())
+            : ($selectedProduct?->unitOptions ?? collect());
+        $orderCartGroups = collect($this->orderItems)->groupBy(
+            fn (array $item): string => Carbon::parse($item['added_at'] ?? now('Asia/Jakarta'))->timezone('Asia/Jakarta')->toDateString(),
+        );
+        $selectedOrderItems = collect($this->orderItems)->whereIn('key', $this->selectedOrderItemKeys);
         $visibleOrderSpecifications = $selectedProduct?->category->specifications
             ->reject(fn (ProductSpecification $specification): bool => $this->isHiddenOrderSpecification($specification))
             ->values() ?? collect();
@@ -837,10 +1016,16 @@ class ManageCustomOrders extends Component
                 ->orderBy('name')->limit(100)->get(),
             'productCategories' => Category::query()->where('is_active', true)->orderBy('name')->get(),
             'selectedProduct' => $selectedProduct,
+            'selectedVariant' => $selectedVariant,
+            'selectedOrderOptions' => $selectedOrderOptions->whereNotNull('price'),
+            'orderCartGroups' => $orderCartGroups,
+            'selectedOrderItems' => $selectedOrderItems->values(),
+            'orderCartSubtotal' => round((float) $selectedOrderItems->sum(fn (array $item): float => (float) $item['total_price']), 2),
             'visibleOrderSpecifications' => $visibleOrderSpecifications,
             'dimensionSets' => $selectedProduct ? $this->dimensionSetsForCategory($selectedProduct->category) : [],
             'orders' => CustomOrder::query()
-                ->with(['creator', 'items', 'statusHistories.user', 'stockMovements.user'])
+                ->with(['creator', 'items.product.brand', 'items.product.category', 'statusHistories.user', 'stockMovements.user'])
+                ->whereNotIn('status', ['delivered', 'canceled'])
                 ->when($this->search, fn ($query) => $query->where(fn ($query) => $query
                     ->where('order_number', 'like', '%'.$this->search.'%')
                     ->orWhere('customer_name', 'like', '%'.$this->search.'%')
@@ -898,6 +1083,22 @@ class ManageCustomOrders extends Component
                 && $variantSpecifications !== []
                 && collect($specifications)->only(array_keys($variantSpecifications))->sortKeys()->all() === $variantSpecifications;
         });
+    }
+
+    /** @return array<string, string> */
+    private function orderVariantSnapshot(ProductVariant $variant): array
+    {
+        $legacySpecifications = $variant->specifications ?? [];
+
+        return collect([
+            'Ukuran' => $variant->name ?: collect($legacySpecifications)->values()->filter()->implode(' · '),
+            'Panjang' => $variant->length ?: ($legacySpecifications['length'] ?? $legacySpecifications['panjang'] ?? null),
+            'Lebar' => $variant->width ?: ($legacySpecifications['width'] ?? $legacySpecifications['lebar'] ?? null),
+            'Tinggi' => $variant->height ?: ($legacySpecifications['height'] ?? $legacySpecifications['tinggi'] ?? null),
+            'Diameter' => $variant->diameter ?: ($legacySpecifications['diameter'] ?? $legacySpecifications['diameter_besi'] ?? null),
+            'Bentuk' => $variant->shape ?: ($legacySpecifications['shape'] ?? $legacySpecifications['bentuk'] ?? null),
+            'Tipe' => $variant->type ?: ($legacySpecifications['type'] ?? $legacySpecifications['tipe'] ?? null),
+        ])->filter()->all();
     }
 
     /** @return array<int, array{shape: string, length: string, width: string, diameter: string, price: float|null}> */
@@ -1151,8 +1352,9 @@ class ManageCustomOrders extends Component
     private function resetForm(): void
     {
         $this->reset([
-            'customerName', 'customerPhone', 'productId', 'specifications', 'diameter', 'shape',
+            'customerName', 'customerPhone', 'productId', 'variantId', 'unitOptionId', 'showProductDetails', 'specifications', 'diameter', 'shape',
             'estimatedWeight', 'agreedPrice', 'estimatedCompletionDate', 'notes', 'orderItems', 'sizePresetId', 'diameterPresetId',
+            'selectedOrderItemKeys',
         ]);
         $this->specificationInputs = [];
         $this->customSpecificationInputs = [];

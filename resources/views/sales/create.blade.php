@@ -3,8 +3,9 @@
 @section('content')
     @php($showOrders = request()->routeIs('orders.custom'))
     @if($showOrders)
-        <header class="operations-hero page-intro"><div class="operations-hero-copy"><span class="operations-eyebrow">Pemesanan custom</span><h2>Pesanan pelanggan</h2><p>Catat kebutuhan khusus, pantau produksi, dan kelola jadwal pengambilan.</p></div></header>
+        @if(session('status'))<div class="notice-card" role="status">{{ session('status') }}</div>@endif
         <livewire:orders.manage-custom-orders />
+        <livewire:sales.transaction-history :orders-view="true" />
     @else
         <livewire:sales.point-of-sale />
     @endif

@@ -1,7 +1,11 @@
 <div class="products-livewire rebuilt-catalog">
     @if (session('status'))<div class="catalog-notice">{{ session('status') }}</div>@endif
 
-    <header class="rebuilt-page-title"><span class="catalog-eyebrow">KATALOG INVENTARIS</span><h2>Data Barang</h2><p>Kelola data, harga, dan stok barang dari satu tempat.</p></header>
+    <header class="rebuilt-page-title">
+        <span class="rebuilt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.7 7.5 4.4 7.5-4.4M12 12.1V21"/></svg></span>
+        <div><span class="catalog-eyebrow">GUNAWAN JAYA STEEL · INVENTARIS</span><h2>Data Barang</h2><p>Tambah, daftar, dan kelola data barang dengan mudah.</p></div>
+        <svg class="rebuilt-page-steel" viewBox="0 0 300 130" fill="none" aria-hidden="true"><path d="M45 79h118l26-16H70L45 79Z"/><path d="M45 79v18h118V79M163 79l26-16v18l-26 16"/><path d="M94 48h118l26-16H120L94 48Z"/><path d="M94 48v17h118V48M212 48l26-16v17l-26 16"/><path d="M143 18h95l25-14h-96l-24 14Z"/><path d="M143 18v14h95V18M238 18l25-14v14l-25 14"/></svg>
+    </header>
     <section class="unit-settings">
         <div class="unit-settings-heading"><div><span class="catalog-eyebrow">PENGATURAN</span><h2>Daftar satuan</h2><p>Kelola satuan yang dapat dipakai untuk harga dan stok setiap barang.</p></div></div>
         <livewire:units.manage-units />
@@ -14,7 +18,7 @@
     <div class="rebuilt-product-grid">
         @forelse($products as $product)
             <button class="rebuilt-product-card" wire:key="admin-product-{{ $product->id }}" wire:click="viewDetails({{ $product->id }})" type="button" aria-label="Buka detail {{ $product->name }}">
-                <span class="rebuilt-product-image"><img src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $product->name }}" loading="lazy"></span>
+                <span class="rebuilt-product-image"><img src="{{ $product->image_path ? asset('storage/'.$product->image_path) : asset('images/product-placeholder-steel.svg') }}" alt="{{ $product->name }}" loading="lazy" onerror="this.onerror=null;this.src='{{ asset('images/product-placeholder-steel.svg') }}'"></span>
                 <span class="rebuilt-product-name">{{ $product->name }}</span>
                 <span class="rebuilt-product-category">{{ $product->category?->name ?? 'Tanpa kategori' }}</span>
             </button>

@@ -8,7 +8,7 @@
     @vite(['resources/css/app.css', 'resources/css/catalog.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
-<body class="app-shell">
+<body class="app-shell {{ request()->routeIs('kasir', 'sales.create') ? 'cashier-page' : '' }}">
     <div x-data="{
     mobileMenuOpen: false,
     logoutConfirmationOpen: false,

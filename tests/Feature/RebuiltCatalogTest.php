@@ -85,7 +85,7 @@ class RebuiltCatalogTest extends TestCase
         $option->update(['price' => 2500]);
 
         $component->call('startCheckout')
-            ->set('amountReceived', '6000')
+            ->set('paymentAmountReceived', '5000')
             ->call('checkout')
             ->assertHasNoErrors();
 

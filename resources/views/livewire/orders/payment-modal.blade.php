@@ -6,7 +6,7 @@
             @php
                 $paymentTotal = $paymentOrder->items->sum(function ($item) use ($itemChanges) {
                     $values = $itemChanges[$item->id] ?? [];
-                    $weight = filled($values['actual_weight'] ?? null) ? (float) $values['actual_weight'] : (float) ($item->actual_weight ?? 0);
+                    $weight = filled($values['actual_weight'] ?? null) ? (float) $values['actual_weight'] : (float) ($item->actual_weight ?? $item->estimated_weight ?? 0);
                     $price = filled($values['agreed_price'] ?? null) ? (float) $values['agreed_price'] : (float) ($item->agreed_price ?? 0);
 
                     return match ($item->price_basis) {

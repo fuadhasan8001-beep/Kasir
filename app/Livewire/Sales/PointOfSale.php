@@ -24,6 +24,8 @@ class PointOfSale extends Component
 
     public string $customerName = '';
 
+    public string $paymentAmountReceived = '';
+
     public ?int $productId = null;
 
     public ?int $variantId = null;
@@ -41,8 +43,6 @@ class PointOfSale extends Component
     /** @var array<int, string> */
     public array $selectedCartKeys = [];
 
-    public string $amountReceived = '';
-
     public string $checkoutToken = '';
 
     public bool $showConfirmation = false;
@@ -59,8 +59,6 @@ class PointOfSale extends Component
             $state['selectedCartKeys'] ?? array_column($this->cart, 'key'),
             array_column($this->cart, 'key'),
         ));
-        $this->customerName = $state['customerName'] ?? '';
-        $this->amountReceived = $state['amountReceived'] ?? '';
         $this->checkoutToken = $state['checkoutToken'] ?? (string) Str::uuid();
     }
 
@@ -269,6 +267,7 @@ class PointOfSale extends Component
             return;
         }
 
+        $this->paymentAmountReceived = '';
         $this->showCart = false;
         $this->showConfirmation = true;
     }
@@ -276,7 +275,8 @@ class PointOfSale extends Component
     public function cancelCheckout(): void
     {
         $this->showConfirmation = false;
-        $this->showCart = true;
+        $this->showCart = false;
+        $this->paymentAmountReceived = '';
         $this->resetValidation();
     }
 
@@ -284,12 +284,12 @@ class PointOfSale extends Component
     {
         $validated = Validator::make([
             'customerName' => $this->customerName,
-            'amountReceived' => $this->amountReceived,
+            'paymentAmountReceived' => filled($this->paymentAmountReceived) ? $this->paymentAmountReceived : null,
             'checkoutToken' => $this->checkoutToken,
             'cart' => $this->selectedCartItems(),
         ], [
             'customerName' => ['nullable', 'string', 'max:160'],
-            'amountReceived' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
+            'paymentAmountReceived' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
             'checkoutToken' => ['required', 'uuid'],
             'cart' => ['required', 'array', 'min:1', 'max:100'],
             'cart.*.key' => ['required', 'uuid'],
@@ -309,7 +309,7 @@ class PointOfSale extends Component
                 $normalizedItems = [];
                 $optionDemand = [];
                 foreach ($validated['cart'] as $item) {
-                    $product = Product::query()->whereKey($item['product_id'])->where('is_active', true)->lockForUpdate()->first();
+                    $product = Product::query()->with(['brand', 'category'])->whereKey($item['product_id'])->where('is_active', true)->lockForUpdate()->first();
                     if ($product === null) {
                         throw ValidationException::withMessages(['cart' => 'Salah satu barang sudah tidak tersedia.']);
                     }
@@ -339,13 +339,14 @@ class PointOfSale extends Component
                         'quantity' => $quantity,
                         'unit_price' => (float) $option->price,
                         'line_total' => round($quantity * (float) $option->price, 2),
-                        'specifications' => $variant ? $this->variantSnapshot($variant) : [],
+                        'specifications' => $this->productSnapshot($product, $variant),
                     ];
                 }
 
                 $total = round(array_sum(array_column($normalizedItems, 'line_total')), 2);
-                if ((float) $validated['amountReceived'] < $total) {
-                    throw ValidationException::withMessages(['amountReceived' => 'Uang diterima belum mencukupi total transaksi.']);
+                $amountReceived = (float) $validated['paymentAmountReceived'];
+                if ($amountReceived < $total) {
+                    throw ValidationException::withMessages(['paymentAmountReceived' => 'Uang diterima belum mencukupi total pesanan.']);
                 }
 
                 $sale = Sale::create([
@@ -357,8 +358,8 @@ class PointOfSale extends Component
                     'discount' => 0,
                     'total' => $total,
                     'payment_method' => 'cash',
-                    'amount_received' => $validated['amountReceived'],
-                    'change_amount' => round((float) $validated['amountReceived'] - $total, 2),
+                    'amount_received' => $amountReceived,
+                    'change_amount' => round($amountReceived - $total, 2),
                     'payment_status' => 'paid',
                 ]);
 
@@ -407,15 +408,18 @@ class PointOfSale extends Component
         $soldKeys = array_column($validated['cart'], 'key');
         $this->cart = array_values(array_filter($this->cart, fn (array $item): bool => ! in_array($item['key'], $soldKeys, true)));
         $this->selectedCartKeys = array_values(array_filter($this->selectedCartKeys, fn (string $key): bool => ! in_array($key, $soldKeys, true)));
-        $this->amountReceived = '';
+        $this->customerName = '';
+        $this->paymentAmountReceived = '';
         $this->checkoutToken = (string) Str::uuid();
         $this->persistCart();
         $this->showConfirmation = false;
         $this->showCart = false;
-        session()->flash('status', 'Transaksi berhasil disimpan.');
-        session()->flash('recent_sale_id', $sale->id);
-        $this->dispatch('purchase-completed', message: 'Pembayaran berhasil disimpan.');
-        $this->redirectRoute('riwayat');
+        $statusMessage = $sale->payment_status === 'paid'
+            ? 'Pembayaran berhasil. Pesanan sudah lunas.'
+            : 'Pesanan dibuat dan menunggu pembayaran.';
+        session()->flash('status', $statusMessage);
+        $this->dispatch('purchase-added', message: $statusMessage);
+        $this->redirectRoute($sale->payment_status === 'paid' ? 'riwayat' : 'orders.custom');
     }
 
     public function render(): View
@@ -466,6 +470,7 @@ class PointOfSale extends Component
             'selectedOption' => $selectedOption,
             'cartForDisplay' => $cartForDisplay,
             'cartGroups' => $cartGroups,
+            'selectedCartItems' => $selectedCartItems->values()->all(),
             'subtotal' => round((float) $selectedCartItems->sum(fn (array $item): float => (float) $item['line_total']), 2),
         ]);
     }
@@ -486,13 +491,29 @@ class PointOfSale extends Component
         ])->filter()->all();
     }
 
+    /** @return array<string, string> */
+    private function productSnapshot(Product $product, ?ProductVariant $variant): array
+    {
+        $productSpecifications = collect([
+            'Merek' => $product->brand?->name,
+            'Kategori' => $product->category?->name,
+            'SKU' => $product->sku,
+            'Panjang' => $variant?->length ?: $product->length,
+            'Lebar' => $variant?->width ?: $product->width,
+            'Tinggi' => $variant?->height ?: $product->height,
+            'Diameter' => $variant?->diameter ?: $product->diameter,
+            'Bentuk' => $variant?->shape ?: $product->shape,
+            'Tipe' => $variant?->type ?: $product->type,
+        ])->filter(fn ($value): bool => filled($value));
+
+        return $productSpecifications->merge($variant ? $this->variantSnapshot($variant) : [])->all();
+    }
+
     private function persistCart(): void
     {
         session()->put($this->cartSessionKey(), [
             'items' => $this->cart,
             'selectedCartKeys' => $this->selectedCartKeys,
-            'customerName' => $this->customerName,
-            'amountReceived' => $this->amountReceived,
             'checkoutToken' => $this->checkoutToken,
         ]);
     }
